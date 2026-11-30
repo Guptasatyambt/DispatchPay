@@ -45,6 +45,7 @@ import org.myorg.dispatchpay.platform.error.ApiException;
 import org.myorg.dispatchpay.platform.error.ErrorCode;
 import org.myorg.dispatchpay.platform.pagination.CursorPage;
 import org.myorg.dispatchpay.platform.web.PatchRequest.Change;
+import org.myorg.dispatchpay.receivable.Receivables;
 import org.myorg.dispatchpay.stock.StockQuantity;
 import org.myorg.dispatchpay.stock.StockQuantity.Converted;
 import org.myorg.dispatchpay.stock.StockQuantity.Problem;
@@ -230,18 +231,20 @@ public class OrderService {
     private final ProductService products;
     private final GodownService godowns;
     private final DispatchDrafts dispatchDrafts;
+    private final Receivables receivables;
     private final AuditWriter audit;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
     public OrderService(OrderRepository orders, CustomerService customers, ProductService products,
-            GodownService godowns, DispatchDrafts dispatchDrafts, AuditWriter audit, JsonMapper jsonMapper,
-            Clock clock) {
+            GodownService godowns, DispatchDrafts dispatchDrafts, Receivables receivables, AuditWriter audit,
+            JsonMapper jsonMapper, Clock clock) {
         this.orders = orders;
         this.customers = customers;
         this.products = products;
         this.godowns = godowns;
         this.dispatchDrafts = dispatchDrafts;
+        this.receivables = receivables;
         this.audit = audit;
         this.jsonMapper = jsonMapper;
         this.clock = clock;
@@ -438,9 +441,9 @@ public class OrderService {
      * Confirms a draft last read at {@code expectedVersion}: every product must still be active and
      * count in the line's unit, and every line gets a price (its own, or the product's price per the
      * line's unit). The customer's credit limit, when set, must cover this order plus the remaining
-     * value of their other open orders; nobody can override it. Assigns the order number and stores
-     * revision 1. Stock is not touched. Confirming an order that is already confirmed returns it
-     * unchanged. Runs inside the idempotent command's transaction.
+     * value of their other open orders and what they owe (M08); nobody can override it. Assigns
+     * the order number and stores revision 1. Stock is not touched. Confirming an order that is
+     * already confirmed returns it unchanged. Runs inside the idempotent command's transaction.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderView confirm(BusinessAccess access, UUID id, long expectedVersion) {
@@ -500,12 +503,15 @@ public class OrderService {
 
         OrderCustomer customer = customers.lockForOrder(businessId, order.customerId()).orElseThrow();
         long exposure = 0;
+        long outstanding = 0;
         if (customer.creditLimit() != null) {
             exposure = openOrderValue(businessId, customer.id(), id);
-            if (exposure + total > customer.creditLimit()) {
+            outstanding = receivables.customerBalance(businessId, customer.id());
+            if (exposure + outstanding + total > customer.creditLimit()) {
                 throw new ApiException(ErrorCode.CREDIT_LIMIT_EXCEEDED, "Confirming this order (" + total
-                        + " paise) with " + exposure + " paise of other open orders would exceed the credit limit"
-                        + " of " + customer.name() + " (" + customer.creditLimit() + " paise)");
+                        + " paise) with " + exposure + " paise of other open orders and " + outstanding
+                        + " paise outstanding would exceed the credit limit of " + customer.name() + " ("
+                        + customer.creditLimit() + " paise)");
             }
         }
 
@@ -520,7 +526,7 @@ public class OrderService {
         changes.put("total", new AuditChange(null, total));
         if (customer.creditLimit() != null) {
             changes.put("creditCheck", new AuditChange(null, Map.of("creditLimit", customer.creditLimit(),
-                    "otherOpenOrders", exposure)));
+                    "otherOpenOrders", exposure, "outstanding", outstanding)));
         }
         changes.put("lines", new AuditChange(null, prices));
         audit.append(AuditEvent.manual(businessId, access.membershipId(), "order.confirm", RESOURCE, id, changes));
@@ -838,6 +844,37 @@ public class OrderService {
             taken.add(new Taken(line, quantity, line.unit(), ProductRules.plain(line.unitFactor()), base));
         }
         return taken;
+    }
+
+    // --- M08 invoicing ----------------------------------------------------------------------------
+
+    /** What dispatched quantities are worth at the order's committed prices, in paise. */
+    public record DispatchValue(long goodsAmount, long discountAmount, long taxAmount) {
+    }
+
+    /**
+     * The value of base quantities of the order's lines at their committed prices, discounts and tax
+     * rates, as a suggestion for invoicing a dispatch: a hint only, never stored.
+     *
+     * @param baseQuantities by order line id
+     */
+    @Transactional(readOnly = true)
+    public DispatchValue valueOf(UUID businessId, UUID orderId, Map<UUID, BigDecimal> baseQuantities) {
+        long goods = 0;
+        long discount = 0;
+        long tax = 0;
+        for (LineRow line : orders.findLines(businessId, List.of(orderId)).getOrDefault(orderId, List.of())) {
+            BigDecimal quantity = baseQuantities.get(line.id());
+            if (quantity == null || quantity.signum() == 0 || line.unitPrice() == null) {
+                continue;
+            }
+            LineAmounts amounts = OrderMoney.line(line.unitPrice(), quantity, line.unitFactor(),
+                    line.discountPercent(), line.taxRate());
+            goods += amounts.amount();
+            discount += amounts.discount();
+            tax += amounts.tax();
+        }
+        return new DispatchValue(goods, discount, tax);
     }
 
     // --- revisions and views ----------------------------------------------------------------------

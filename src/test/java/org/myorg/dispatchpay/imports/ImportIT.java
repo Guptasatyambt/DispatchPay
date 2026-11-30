@@ -110,7 +110,7 @@ class ImportIT extends IntegrationTest {
         create(owner, "PRODUCTS", "products.csv", 0, newKey()).andExpect(status().isUnprocessableContent());
         create(owner, "PRODUCTS", "products.csv", 2 * 1024 * 1024 + 1, newKey())
                 .andExpect(status().isUnprocessableContent());
-        create(owner, "INVOICES", "invoices.csv", 100, newKey()).andExpect(status().isUnprocessableContent());
+        create(owner, "RECEIPTS", "receipts.csv", 100, newKey()).andExpect(status().isUnprocessableContent());
         create(owner, "PRODUCTS", "products.csv", 2 * 1024 * 1024, newKey()).andExpect(status().isCreated());
         assertThat(count("import_job")).isEqualTo(1);
     }
@@ -585,6 +585,101 @@ class ImportIT extends IntegrationTest {
         iam.getScoped(owner, businessId, "/v1/imports/" + valid + "/errors")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    // --- M08.S01 invoice imports ------------------------------------------------------------------
+
+    @Test
+    void invoicesImportOnceAndNeverInsideAnOpeningBalance() throws Exception {
+        customer("{\"username\":\"ram-stores\",\"name\":\"Ram Stores\",\"paymentTermsDays\":30,"
+                + "\"openingBalance\":{\"amount\":50000,\"asOfDate\":\"2026-10-31\"}}");
+        customer("{\"username\":\"shyam\",\"name\":\"Shyam\"}");
+
+        String csv = """
+                customer,number,invoiceDate,dueDate,goodsAmount,discountAmount,taxAmount,otherCharges,note
+                ram-stores,INV-1,2026-10-15,,10000,,,,
+                ram-stores,INV-2,2026-11-05,,10000,1000,1620,500,first
+                shyam,INV-2,2026-11-06,,100,,,,
+                ghost,INV-3,2026-11-07,,100,,,,
+                shyam,INV-4,2026-11-07,2026-11-01,100,200,,,
+                """;
+        UUID invalid = validated(owner, "INVOICES", bytes(csv));
+        JsonNode job = get(owner, invalid, "");
+        assertThat(job.get("status").asString()).isEqualTo("INVALID");
+        assertThat(errorCodes(job, 2)).containsExactly("invoiceDate:COVERED_BY_OPENING_BALANCE");
+        assertThat(errorCodes(job, 3)).isEmpty();
+        assertThat(errorCodes(job, 4)).containsExactly("number:DUPLICATE_IN_FILE");
+        assertThat(errorCodes(job, 5)).containsExactly("customer:UNKNOWN_CUSTOMER");
+        assertThat(errorCodes(job, 6)).containsExactly("dueDate:OUT_OF_RANGE", "discountAmount:OUT_OF_RANGE");
+
+        // Through the M08 alias.
+        String valid = """
+                customer,number,invoiceDate,goodsAmount,discountAmount,taxAmount,otherCharges
+                ram-stores,INV-2,2026-11-05,10000,1000,1620,500
+                shyam,inv-9,2026-11-06,100,,,
+                """;
+        JsonNode created = iam.read(mockMvc.perform(post("/v1/invoice-imports")
+                        .header("Authorization", bearer(owner))
+                        .header("X-Business-Id", businessId.toString())
+                        .header("Idempotency-Key", newKey())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fileName\":\"invoices.csv\",\"sizeBytes\":" + bytes(valid).length + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.type").value("INVOICES")));
+        assertThat(upload(created.get("upload"), bytes(valid))).isEqualTo(200);
+        UUID id = UUID.fromString(created.get("id").asString());
+        validate(owner, id, newKey()).andExpect(status().isAccepted());
+        worker.processPending();
+        commit(owner, id, newKey()).andExpect(status().isAccepted());
+        worker.processPending();
+        assertThat(get(owner, id, "").get("status").asString()).isEqualTo("COMMITTED");
+        // 10000 - 1000 + 1620 + 500; due 30 days later (Ram's terms).
+        assertThat(jdbc.sql("SELECT total_amount || ' ' || due_date || ' ' || source FROM invoice WHERE number = 'INV-2'")
+                .query(String.class).single()).isEqualTo("11120 2026-12-05 IMPORTED");
+        assertThat(jdbc.sql("SELECT count(*) FROM invoice_charge").query(Long.class).single()).isEqualTo(2);
+
+        // The same file again adds nothing: every number already exists.
+        UUID again = validated(owner, "INVOICES", bytes(valid));
+        JsonNode repeated = get(owner, again, "");
+        assertThat(repeated.get("status").asString()).isEqualTo("INVALID");
+        assertThat(errorCodes(repeated, 2)).containsExactly("number:ALREADY_EXISTS");
+        assertThat(errorCodes(repeated, 3)).containsExactly("number:ALREADY_EXISTS");
+        assertThat(count("invoice")).isEqualTo(3);
+    }
+
+    @Test
+    void importedCustomersCarryTheirPreviousBalance() throws Exception {
+        UUID id = validated(owner, "CUSTOMERS", bytes("""
+                username,name,openingBalance,openingBalanceAsOf
+                ram-stores,Ram Stores,25000,2026-11-30
+                shyam,Shyam,,
+                gopal,Gopal,100,
+                """));
+        JsonNode job = get(owner, id, "");
+        assertThat(errorCodes(job, 4)).containsExactly("openingBalanceAsOf:REQUIRED");
+
+        UUID ok = validated(owner, "CUSTOMERS", bytes("""
+                username,name,openingBalance,openingBalanceAsOf
+                ram-stores,Ram Stores,25000,2026-11-30
+                shyam,Shyam,,
+                """));
+        commit(owner, ok, newKey()).andExpect(status().isAccepted());
+        worker.processPending();
+        assertThat(jdbc.sql("""
+                        SELECT c.username || ' ' || i.total_amount || ' ' || i.invoice_date || ' ' || i.source
+                        FROM invoice i JOIN customer c ON c.id = i.customer_id WHERE i.kind = 'OPENING_BALANCE'
+                        """).query(String.class).list())
+                .containsExactly("ram-stores 25000 2026-11-30 IMPORTED");
+    }
+
+    private void customer(String json) throws Exception {
+        mockMvc.perform(post("/v1/customers")
+                        .header("Authorization", bearer(owner))
+                        .header("X-Business-Id", businessId.toString())
+                        .header("Idempotency-Key", newKey())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isCreated());
     }
 
     // --- helpers ----------------------------------------------------------------------------------

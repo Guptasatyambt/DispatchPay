@@ -1,6 +1,8 @@
 package org.myorg.dispatchpay.imports;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -79,6 +81,20 @@ final class RowReader {
             return null;
         }
         return number;
+    }
+
+    /** An ISO calendar date such as {@code 2026-12-01}. */
+    LocalDate date(String column) {
+        String value = text(column);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException e) {
+            error(column, RowError.INVALID_DATE, column + " must be a date like 2026-12-01");
+            return null;
+        }
     }
 
     /** Digits with an optional decimal part, such as {@code 12} or {@code 0.5}; no sign or exponent. */

@@ -1,11 +1,14 @@
 package org.myorg.dispatchpay.customer;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Set;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import org.myorg.dispatchpay.customer.CustomerService.CustomerChanges;
@@ -21,6 +24,7 @@ import org.myorg.dispatchpay.platform.pagination.PageQuery;
 import org.myorg.dispatchpay.platform.pagination.PageResponse;
 import org.myorg.dispatchpay.platform.web.PatchRequest;
 import org.myorg.dispatchpay.platform.web.PatchRequest.Change;
+import org.myorg.dispatchpay.receivable.Receivables.OpeningBalance;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -57,6 +61,7 @@ public class CustomerController {
      * @param username         unique within the business, ignoring case; stored lower-case
      * @param paymentTermsDays days allowed for payment, 0 for cash
      * @param creditLimit      in paise
+     * @param openingBalance   the customer's previous balance, if any; needs {@code INVOICE_MANAGE}
      */
     public record CreateCustomerRequest(
             @NotBlank @Size(max = 60) String username,
@@ -65,7 +70,17 @@ public class CustomerController {
             @jakarta.validation.constraints.Pattern(regexp = PHONE, message = PHONE_MESSAGE) String phone,
             @Size(max = ADDRESS_MAX) String address,
             @PositiveOrZero @Max(TERMS_MAX) Integer paymentTermsDays,
-            @PositiveOrZero @Max(CREDIT_LIMIT_MAX) Long creditLimit) {
+            @PositiveOrZero @Max(CREDIT_LIMIT_MAX) Long creditLimit,
+            @Valid OpeningBalanceRequest openingBalance) {
+    }
+
+    /**
+     * What a new customer already owed (their previous balance), as of a date.
+     *
+     * @param amount   paise, greater than zero
+     * @param asOfDate ISO date; invoices dated on or before it are covered by this balance
+     */
+    public record OpeningBalanceRequest(@NotNull Long amount, @NotNull String asOfDate) {
     }
 
     public record AddAliasRequest(@NotBlank @Size(max = CustomerRules.ALIAS_MAX) String alias) {
@@ -108,7 +123,7 @@ public class CustomerController {
             BusinessAccess access) {
         NewCustomer customer = new NewCustomer(username(body.username()), body.name().strip(),
                 blankToNull(body.contactPerson()), blankToNull(body.phone()), blankToNull(body.address()),
-                body.paymentTermsDays(), body.creditLimit());
+                body.paymentTermsDays(), body.creditLimit(), openingBalance(body.openingBalance()));
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "customers.create",
                 idempotencyKey, new CreatePayload(access.businessId(), customer));
         return idempotentExecutor
@@ -164,6 +179,18 @@ public class CustomerController {
         return idempotentExecutor
                 .execute(request, CustomerDetail.class, () -> customerService.addAlias(access, customerId, alias))
                 .toResponse(HttpStatus.CREATED);
+    }
+
+    private static OpeningBalance openingBalance(OpeningBalanceRequest request) {
+        if (request == null) {
+            return null;
+        }
+        try {
+            return new OpeningBalance(request.amount(), LocalDate.parse(request.asOfDate().strip()));
+        } catch (DateTimeParseException e) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    "openingBalance.asOfDate must be a date like 2026-12-01");
+        }
     }
 
     /** Validated and lower-cased, so uniqueness ignores case. */

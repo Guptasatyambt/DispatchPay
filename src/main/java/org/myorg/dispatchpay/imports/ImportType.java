@@ -18,12 +18,17 @@ public enum ImportType {
 
     CUSTOMERS(Permission.CUSTOMER_MANAGE, true,
             List.of("username", "name", "contactPerson", "phone", "address", "paymentTermsDays", "creditLimit",
-                    "aliases"),
+                    "aliases", "openingBalance", "openingBalanceAsOf"),
             Set.of("username", "name")),
 
     OPENING_STOCK(Permission.STOCK_INWARD, true,
             List.of("sku", "godown", "quantity", "unit"),
-            Set.of("sku", "godown", "quantity"));
+            Set.of("sku", "godown", "quantity")),
+
+    INVOICES(Permission.INVOICE_MANAGE, true,
+            List.of("customer", "number", "invoiceDate", "dueDate", "goodsAmount", "discountAmount", "taxAmount",
+                    "otherCharges", "note"),
+            Set.of("customer", "number", "invoiceDate", "goodsAmount"));
 
     private final Permission permission;
     private final boolean committable;

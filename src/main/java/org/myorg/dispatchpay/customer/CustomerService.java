@@ -25,6 +25,8 @@ import org.myorg.dispatchpay.platform.pagination.PageQuery;
 import org.myorg.dispatchpay.platform.pagination.PageResponse;
 import org.myorg.dispatchpay.platform.search.SearchText;
 import org.myorg.dispatchpay.platform.web.PatchRequest.Change;
+import org.myorg.dispatchpay.receivable.Receivables;
+import org.myorg.dispatchpay.receivable.Receivables.OpeningBalance;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -61,7 +63,11 @@ public class CustomerService {
     public record AliasView(UUID id, String alias, UUID approvedByMembershipId, Instant approvedAt) {
     }
 
-    /** @param credit {@code null} unless the caller holds {@link Permission#CUSTOMER_RECEIVABLES_READ} */
+    /**
+     * @param credit         {@code null} unless the caller holds {@link Permission#CUSTOMER_RECEIVABLES_READ}
+     * @param openingBalance what the customer owed when added; {@code null} without one or without that
+     *                       permission
+     */
     public record CustomerDetail(
             UUID id,
             String username,
@@ -70,6 +76,7 @@ public class CustomerService {
             String phone,
             String address,
             Credit credit,
+            OpeningBalance openingBalance,
             List<AliasView> aliases,
             UUID createdByMembershipId,
             UUID updatedByMembershipId,
@@ -78,6 +85,10 @@ public class CustomerService {
             long version) {
     }
 
+    /**
+     * @param openingBalance what the customer owed when added, if anything; needs
+     *                       {@link Permission#INVOICE_MANAGE}
+     */
     public record NewCustomer(
             String username,
             String name,
@@ -85,7 +96,8 @@ public class CustomerService {
             String phone,
             String address,
             Integer paymentTermsDays,
-            Long creditLimit) {
+            Long creditLimit,
+            OpeningBalance openingBalance) {
     }
 
     /**
@@ -103,11 +115,13 @@ public class CustomerService {
     }
 
     private final CustomerRepository customers;
+    private final Receivables receivables;
     private final AuditWriter audit;
     private final Clock clock;
 
-    public CustomerService(CustomerRepository customers, AuditWriter audit, Clock clock) {
+    public CustomerService(CustomerRepository customers, Receivables receivables, AuditWriter audit, Clock clock) {
         this.customers = customers;
+        this.receivables = receivables;
         this.audit = audit;
         this.clock = clock;
     }
@@ -150,6 +164,9 @@ public class CustomerService {
         if (customer.paymentTermsDays() != null || customer.creditLimit() != null) {
             access.require(Permission.CUSTOMER_RECEIVABLES_READ);
         }
+        if (customer.openingBalance() != null) {
+            access.require(Permission.INVOICE_MANAGE);
+        }
         UUID id = UUID.randomUUID();
         Fields fields = new Fields(customer.username(), customer.name(), customer.contactPerson(), customer.phone(),
                 customer.address(), customer.paymentTermsDays(), customer.creditLimit());
@@ -161,6 +178,10 @@ public class CustomerService {
         }
         audit.append(AuditEvent.manual(access.businessId(), access.membershipId(), "customer.create", RESOURCE, id,
                 diff(new Fields(null, null, null, null, null, null, null), fields)));
+        if (customer.openingBalance() != null) {
+            receivables.recordOpeningBalance(access.businessId(), access.membershipId(), false, id,
+                    customer.openingBalance());
+        }
         return reload(access, id);
     }
 
@@ -284,6 +305,9 @@ public class CustomerService {
         }
         audit.append(AuditEvent.system(businessId, initiatorMembershipId, AuditSource.IMPORT, "customer.create",
                 RESOURCE, id, changes));
+        if (customer.openingBalance() != null) {
+            receivables.recordOpeningBalance(businessId, initiatorMembershipId, true, id, customer.openingBalance());
+        }
         return id;
     }
 
@@ -295,16 +319,18 @@ public class CustomerService {
 
     private CustomerDetail detail(BusinessAccess access, CustomerRow row) {
         Fields fields = row.fields();
-        Credit credit = access.has(Permission.CUSTOMER_RECEIVABLES_READ)
-                ? new Credit(fields.paymentTermsDays(), fields.creditLimit())
+        boolean receivablesVisible = access.has(Permission.CUSTOMER_RECEIVABLES_READ);
+        Credit credit = receivablesVisible ? new Credit(fields.paymentTermsDays(), fields.creditLimit()) : null;
+        OpeningBalance openingBalance = receivablesVisible
+                ? receivables.openingBalance(access.businessId(), row.id()).orElse(null)
                 : null;
         List<AliasView> aliases = customers.findAliases(access.businessId(), row.id()).stream()
                 .map(alias -> new AliasView(alias.id(), alias.alias(), alias.approvedByMembershipId(),
                         alias.approvedAt()))
                 .toList();
         return new CustomerDetail(row.id(), fields.username(), fields.name(), fields.contactPerson(), fields.phone(),
-                fields.address(), credit, aliases, row.createdByMembershipId(), row.updatedByMembershipId(),
-                row.createdAt(), row.updatedAt(), row.version());
+                fields.address(), credit, openingBalance, aliases, row.createdByMembershipId(),
+                row.updatedByMembershipId(), row.createdAt(), row.updatedAt(), row.version());
     }
 
     private static <T> T apply(Change<T> change, T current) {

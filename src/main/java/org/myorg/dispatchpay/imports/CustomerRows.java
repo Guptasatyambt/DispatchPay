@@ -1,5 +1,6 @@
 package org.myorg.dispatchpay.imports;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -13,11 +14,14 @@ import org.myorg.dispatchpay.customer.CustomerService;
 import org.myorg.dispatchpay.customer.CustomerService.NewCustomer;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.iam.access.Permission;
+import org.myorg.dispatchpay.receivable.Receivables;
+import org.myorg.dispatchpay.receivable.Receivables.OpeningBalance;
 import org.springframework.stereotype.Component;
 
 /**
  * Customer rows: {@code username, name} required; {@code contactPerson, phone, address,
- * paymentTermsDays, creditLimit} (paise) and {@code aliases} ({@code a|b}) optional. Terms and credit
+ * paymentTermsDays, creditLimit} (paise), {@code aliases} ({@code a|b}) and the previous balance
+ * ({@code openingBalance} in paise with {@code openingBalanceAsOf}) optional. Terms and credit
  * need {@link Permission#CUSTOMER_RECEIVABLES_READ}, as in the API. Imports only create customers: a
  * username that already exists, or appears twice in the file, is an error. Names are never matched
  * or merged.
@@ -106,11 +110,37 @@ class CustomerRows implements RowRules {
         Long terms = receivable(row, access, "paymentTermsDays", CustomerRules.TERMS_MAX);
         Long creditLimit = receivable(row, access, "creditLimit", CustomerRules.CREDIT_LIMIT_MAX);
         List<String> aliases = row.aliases("aliases", CustomerRules.ALIAS_MAX);
+        OpeningBalance opening = openingBalance(row, access);
         if (!row.valid()) {
             return new Parsed(username, null, aliases);
         }
         return new Parsed(username, new NewCustomer(username, name, contactPerson, phone, address,
-                terms == null ? null : terms.intValue(), creditLimit), aliases);
+                terms == null ? null : terms.intValue(), creditLimit, opening), aliases);
+    }
+
+    /**
+     * The previous balance of the customer: {@code openingBalance} (paise) with {@code openingBalanceAsOf},
+     * both or neither; needs {@link Permission#INVOICE_MANAGE}.
+     */
+    private static OpeningBalance openingBalance(RowReader row, BusinessAccess access) {
+        Long amount = row.wholeNumber("openingBalance", 1, Receivables.AMOUNT_MAX);
+        LocalDate asOf = row.date("openingBalanceAsOf");
+        boolean given = row.text("openingBalance") != null || row.text("openingBalanceAsOf") != null;
+        if (!given) {
+            return null;
+        }
+        if (!access.has(Permission.INVOICE_MANAGE)) {
+            row.error("openingBalance", RowError.PERMISSION_REQUIRED,
+                    "Setting an opening balance needs the " + Permission.INVOICE_MANAGE + " permission");
+            return null;
+        }
+        if (row.text("openingBalance") == null) {
+            row.error("openingBalance", RowError.REQUIRED, "openingBalance is required with openingBalanceAsOf");
+        }
+        if (row.text("openingBalanceAsOf") == null) {
+            row.error("openingBalanceAsOf", RowError.REQUIRED, "openingBalanceAsOf is required with openingBalance");
+        }
+        return amount == null || asOf == null ? null : new OpeningBalance(amount, asOf);
     }
 
     private static Long receivable(RowReader row, BusinessAccess access, String column, long max) {

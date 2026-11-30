@@ -1,0 +1,333 @@
+package org.myorg.dispatchpay.receivable;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.myorg.dispatchpay.audit.AuditChange;
+import org.myorg.dispatchpay.audit.AuditEvent;
+import org.myorg.dispatchpay.audit.AuditWriter;
+import org.myorg.dispatchpay.iam.access.BusinessAccess;
+import org.myorg.dispatchpay.iam.access.Permission;
+import org.myorg.dispatchpay.platform.error.ApiException;
+import org.myorg.dispatchpay.platform.error.ErrorCode;
+import org.myorg.dispatchpay.platform.pagination.CursorPage;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditRow;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditTable;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.CustomerRef;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.InvoiceRow;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.Position;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Credit notes and receivable adjustments (TDS, discount, write-off, round-off): the non-cash ways
+ * an amount owed goes down. Both need {@link Permission#RECEIVABLE_ADJUST} and are created
+ * {@code PENDING_APPROVAL}; only an approval by another member holding that permission (or the
+ * owner, who may approve their own) makes them count. Against an invoice, neither may take it below
+ * zero, checked under the invoice's lock both when created and when approved, so concurrent
+ * approvals cannot over-adjust. A credit note may also be on account, for the customer as a whole.
+ * Reading needs {@link Permission#INVOICE_READ}.
+ */
+@Service
+public class CreditService {
+
+    public static final int NOTE_MAX = 500;
+
+    /** Which kind of credit an id refers to. */
+    public enum CreditKind {
+        CREDIT_NOTE(CreditTable.CREDIT_NOTE, "credit_note", "credit-note"),
+        ADJUSTMENT(CreditTable.ADJUSTMENT, "receivable_adjustment", "receivable-adjustment");
+
+        final CreditTable table;
+        final String resource;
+        final String action;
+
+        CreditKind(CreditTable table, String resource, String action) {
+            this.table = table;
+            this.resource = resource;
+            this.action = action;
+        }
+    }
+
+    /**
+     * @param invoiceId {@code null}: on account
+     * @param returnId  the return it compensates, if any; of the same customer
+     * @param date      the credit note's date; today when {@code null}
+     */
+    public record NewCreditNote(UUID customerId, UUID invoiceId, UUID returnId, CreditNoteReason reason, Long amount,
+            LocalDate date, String note) {
+    }
+
+    /** @param date the adjustment's date; today when {@code null} */
+    public record NewAdjustment(UUID invoiceId, AdjustmentType type, Long amount, LocalDate date, String note) {
+    }
+
+    public record CustomerView(UUID id, String name) {
+    }
+
+    /**
+     * A credit note ({@code type} is its reason) or an adjustment ({@code type} is its type).
+     *
+     * @param invoiceId {@code null} for a credit note on account
+     */
+    public record CreditView(
+            UUID id,
+            CreditKind kind,
+            String number,
+            CustomerView customer,
+            UUID invoiceId,
+            String invoiceNumber,
+            UUID returnId,
+            String type,
+            long amount,
+            LocalDate date,
+            String note,
+            ApprovalStatus status,
+            UUID createdByMembershipId,
+            Instant createdAt,
+            UUID decidedByMembershipId,
+            Instant decidedAt,
+            String decisionNote,
+            long version) {
+    }
+
+    private final ReceivableRepository repository;
+    private final Receivables receivables;
+    private final AuditWriter audit;
+    private final Clock clock;
+
+    public CreditService(ReceivableRepository repository, Receivables receivables, AuditWriter audit, Clock clock) {
+        this.repository = repository;
+        this.receivables = receivables;
+        this.audit = audit;
+        this.clock = clock;
+    }
+
+    // --- create -----------------------------------------------------------------------------------
+
+    /** Runs inside the idempotent command's transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CreditView createCreditNote(BusinessAccess access, NewCreditNote command) {
+        access.require(Permission.RECEIVABLE_ADJUST);
+        if (command.reason() == null) {
+            throw invalid("reason is required");
+        }
+        String note = InvoiceService.text("note", command.note(), NOTE_MAX);
+        if (command.reason() == CreditNoteReason.OTHER && note == null) {
+            throw invalid("note is required when reason is OTHER");
+        }
+        long amount = requiredAmount(command.amount());
+        UUID businessId = access.businessId();
+        if (command.customerId() == null) {
+            throw invalid("customerId is required");
+        }
+        CustomerRef customer = repository.findCustomer(businessId, command.customerId())
+                .orElseThrow(() -> invalid("customerId: customer not found"));
+        if (command.returnId() != null) {
+            UUID returnCustomer = repository.returnCustomer(businessId, command.returnId())
+                    .orElseThrow(() -> invalid("returnId: return not found"));
+            if (!returnCustomer.equals(customer.id())) {
+                throw invalid("returnId: the return is of another customer");
+            }
+        }
+        if (command.invoiceId() != null) {
+            InvoiceRow invoice = lockedInvoiceOf(businessId, command.invoiceId(), customer.id());
+            requireWithinOutstanding(invoice, amount);
+        }
+        UUID id = UUID.randomUUID();
+        String number = "CN-%06d".formatted(repository.nextNumber(businessId, CreditTable.CREDIT_NOTE.series));
+        LocalDate date = command.date() != null ? command.date() : today(businessId);
+        repository.insertCreditNote(id, businessId, number, customer.id(), command.invoiceId(), command.returnId(),
+                command.reason(), amount, date, note, access.membershipId(), now());
+        Map<String, AuditChange> changes = new LinkedHashMap<>();
+        changes.put("status", new AuditChange(null, ApprovalStatus.PENDING_APPROVAL.name()));
+        changes.put("number", new AuditChange(null, number));
+        changes.put("customerId", new AuditChange(null, customer.id()));
+        changes.put("invoiceId", new AuditChange(null, command.invoiceId()));
+        changes.put("returnId", new AuditChange(null, command.returnId()));
+        changes.put("reason", new AuditChange(null, command.reason().name()));
+        changes.put("amount", new AuditChange(null, amount));
+        changes.put("date", new AuditChange(null, date));
+        if (note != null) {
+            changes.put("note", new AuditChange(null, note));
+        }
+        audit.append(AuditEvent.manual(businessId, access.membershipId(), "credit-note.create",
+                CreditKind.CREDIT_NOTE.resource, id, changes));
+        return view(CreditKind.CREDIT_NOTE, repository.findCredit(CreditTable.CREDIT_NOTE, businessId, id)
+                .orElseThrow());
+    }
+
+    /** Runs inside the idempotent command's transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CreditView createAdjustment(BusinessAccess access, NewAdjustment command) {
+        access.require(Permission.RECEIVABLE_ADJUST);
+        if (command.type() == null) {
+            throw invalid("type is required");
+        }
+        if (command.invoiceId() == null) {
+            throw invalid("invoiceId is required");
+        }
+        String note = InvoiceService.text("note", command.note(), NOTE_MAX);
+        if (command.type() == AdjustmentType.WRITE_OFF && note == null) {
+            throw invalid("note is required for a WRITE_OFF");
+        }
+        long amount = requiredAmount(command.amount());
+        UUID businessId = access.businessId();
+        InvoiceRow invoice = lockedInvoiceOf(businessId, command.invoiceId(), null);
+        requireWithinOutstanding(invoice, amount);
+        UUID id = UUID.randomUUID();
+        String number = "ADJ-%06d".formatted(repository.nextNumber(businessId, CreditTable.ADJUSTMENT.series));
+        LocalDate date = command.date() != null ? command.date() : today(businessId);
+        repository.insertAdjustment(id, businessId, number, invoice.customerId(), invoice.id(), command.type(), amount,
+                date, note, access.membershipId(), now());
+        Map<String, AuditChange> changes = new LinkedHashMap<>();
+        changes.put("status", new AuditChange(null, ApprovalStatus.PENDING_APPROVAL.name()));
+        changes.put("number", new AuditChange(null, number));
+        changes.put("invoiceId", new AuditChange(null, invoice.id()));
+        changes.put("type", new AuditChange(null, command.type().name()));
+        changes.put("amount", new AuditChange(null, amount));
+        changes.put("date", new AuditChange(null, date));
+        if (note != null) {
+            changes.put("note", new AuditChange(null, note));
+        }
+        audit.append(AuditEvent.manual(businessId, access.membershipId(), "receivable-adjustment.create",
+                CreditKind.ADJUSTMENT.resource, id, changes));
+        return view(CreditKind.ADJUSTMENT, repository.findCredit(CreditTable.ADJUSTMENT, businessId, id)
+                .orElseThrow());
+    }
+
+    // --- approval ---------------------------------------------------------------------------------
+
+    /**
+     * Approves a pending credit note or adjustment. The approver must hold
+     * {@link Permission#RECEIVABLE_ADJUST} and differ from its creator, unless they are the owner.
+     * Against an invoice, it must still fit what is outstanding now ({@code 409 OVER_ADJUSTMENT}
+     * otherwise: reject it). Runs inside the idempotent command's transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CreditView approve(BusinessAccess access, CreditKind kind, UUID id, String note) {
+        return decide(access, kind, id, ApprovalStatus.APPROVED, note);
+    }
+
+    /** Rejects a pending credit note or adjustment; it then never counts. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CreditView reject(BusinessAccess access, CreditKind kind, UUID id, String note) {
+        return decide(access, kind, id, ApprovalStatus.REJECTED, note);
+    }
+
+    private CreditView decide(BusinessAccess access, CreditKind kind, UUID id, ApprovalStatus decision, String note) {
+        access.require(Permission.RECEIVABLE_ADJUST);
+        String decisionNote = InvoiceService.text("note", note, NOTE_MAX);
+        UUID businessId = access.businessId();
+        CreditRow credit = repository.lockCredit(kind.table, businessId, id).orElseThrow(() -> notFound(kind));
+        if (credit.status() != ApprovalStatus.PENDING_APPROVAL) {
+            throw new ApiException(ErrorCode.INVALID_APPROVAL_STATE,
+                    credit.number() + " is already " + credit.status());
+        }
+        if (decision == ApprovalStatus.APPROVED && credit.createdByMembershipId().equals(access.membershipId())
+                && !access.isOwner()) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED,
+                    "Another member must approve " + credit.number() + "; you created it");
+        }
+        if (decision == ApprovalStatus.APPROVED && credit.invoiceId() != null) {
+            requireWithinOutstanding(receivables.lockedInvoice(businessId, credit.invoiceId()), credit.amount());
+        }
+        repository.decide(kind.table, id, decision, decisionNote, access.membershipId(), now());
+        Map<String, AuditChange> changes = new LinkedHashMap<>();
+        changes.put("status", new AuditChange(credit.status().name(), decision.name()));
+        if (decisionNote != null) {
+            changes.put("decisionNote", new AuditChange(null, decisionNote));
+        }
+        audit.append(AuditEvent.manual(businessId, access.membershipId(),
+                kind.action + (decision == ApprovalStatus.APPROVED ? ".approve" : ".reject"), kind.resource, id,
+                changes));
+        return view(kind, repository.findCredit(kind.table, businessId, id).orElseThrow());
+    }
+
+    // --- read -------------------------------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    public CreditView get(BusinessAccess access, CreditKind kind, UUID id) {
+        access.require(Permission.INVOICE_READ);
+        return view(kind, repository.findCredit(kind.table, access.businessId(), id)
+                .orElseThrow(() -> notFound(kind)));
+    }
+
+    /** Newest first, a cursor page at a time; {@code null} filters do not filter. */
+    @Transactional(readOnly = true)
+    public CursorPage<CreditView> list(BusinessAccess access, CreditKind kind, UUID customerId, UUID invoiceId,
+            ApprovalStatus status, String cursor, int size) {
+        access.require(Permission.INVOICE_READ);
+        if (size < 1 || size > CursorPage.MAX_SIZE) {
+            throw invalid("size must be between 1 and " + CursorPage.MAX_SIZE);
+        }
+        Position after = cursor == null || cursor.isBlank() ? null : InvoiceService.decodeCursor(cursor);
+        List<CreditRow> rows = repository.searchCredits(kind.table, access.businessId(), customerId, invoiceId,
+                status, after, size + 1);
+        boolean more = rows.size() > size;
+        List<CreditRow> page = more ? rows.subList(0, size) : rows;
+        String next = more ? InvoiceService.encode(page.getLast().createdAt(), page.getLast().id()) : null;
+        return new CursorPage<>(page.stream().map(row -> view(kind, row)).toList(), next);
+    }
+
+    // --- helpers ----------------------------------------------------------------------------------
+
+    private static CreditView view(CreditKind kind, CreditRow row) {
+        return new CreditView(row.id(), kind, row.number(), new CustomerView(row.customerId(), row.customerName()),
+                row.invoiceId(), row.invoiceNumber(), row.returnId(), row.type(), row.amount(), row.date(), row.note(),
+                row.status(), row.createdByMembershipId(), row.createdAt(), row.decidedByMembershipId(),
+                row.decidedAt(), row.decisionNote(), row.version());
+    }
+
+    /** The invoice, locked; of {@code customerId} when given. */
+    private InvoiceRow lockedInvoiceOf(UUID businessId, UUID invoiceId, UUID customerId) {
+        if (!repository.lockInvoice(businessId, invoiceId)) {
+            throw invalid("invoiceId: invoice not found");
+        }
+        InvoiceRow invoice = repository.findInvoice(businessId, invoiceId).orElseThrow();
+        if (customerId != null && !invoice.customerId().equals(customerId)) {
+            throw invalid("invoiceId: the invoice is of another customer");
+        }
+        return invoice;
+    }
+
+    private static void requireWithinOutstanding(InvoiceRow invoice, long amount) {
+        if (amount > invoice.outstanding()) {
+            String name = invoice.number() == null ? "The opening balance" : "Invoice " + invoice.number();
+            throw new ApiException(ErrorCode.OVER_ADJUSTMENT, name + " has only " + invoice.outstanding()
+                    + " paise outstanding; " + amount + " paise would take it below zero");
+        }
+    }
+
+    private static long requiredAmount(Long amount) {
+        if (amount == null) {
+            throw invalid("amount is required");
+        }
+        return InvoiceService.amount("amount", amount, 1);
+    }
+
+    private LocalDate today(UUID businessId) {
+        return LocalDate.ofInstant(clock.instant(), ZoneId.of(repository.businessTimezone(businessId)));
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static ApiException invalid(String message) {
+        return InvoiceService.invalid(message);
+    }
+
+    private static ApiException notFound(CreditKind kind) {
+        return new ApiException(ErrorCode.NOT_FOUND, (kind == CreditKind.CREDIT_NOTE ? "Credit note" : "Adjustment")
+                + " not found");
+    }
+}

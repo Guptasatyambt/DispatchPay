@@ -24,4 +24,7 @@ public record RowError(String column, String code, String message) {
     public static final String UNIT_NOT_CONVERTIBLE = "UNIT_NOT_CONVERTIBLE";
     public static final String STOCK_EXISTS = "STOCK_EXISTS";
     public static final String COLUMN_COUNT = "COLUMN_COUNT";
+    public static final String INVALID_DATE = "INVALID_DATE";
+    public static final String UNKNOWN_CUSTOMER = "UNKNOWN_CUSTOMER";
+    public static final String COVERED_BY_OPENING_BALANCE = "COVERED_BY_OPENING_BALANCE";
 }

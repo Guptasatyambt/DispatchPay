@@ -660,6 +660,36 @@ public class DispatchService {
         return describe(access, id);
     }
 
+    // --- M08 invoicing ----------------------------------------------------------------------------
+
+    /**
+     * A dispatch as invoicing sees it. Quantities are in the base unit.
+     *
+     * @param outstandingByOrderLine what each order-linked line still holds: dispatched less reversed
+     *                               and returned
+     */
+    public record InvoiceableDispatch(UUID id, String number, DispatchStatus status, UUID customerId, UUID orderId,
+            Map<UUID, BigDecimal> outstandingByOrderLine) {
+    }
+
+    /**
+     * Locks the dispatch until the caller's transaction ends, so linking it to an invoice and
+     * reversing it happen one at a time. Another godown's dispatch is not found. Runs inside the
+     * caller's transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InvoiceableDispatch lockForInvoicing(BusinessAccess access, UUID id) {
+        DispatchRow row = lock(access, id);
+        Map<UUID, BigDecimal> outstanding = new LinkedHashMap<>();
+        for (LineRow line : dispatches.findLines(access.businessId(), List.of(id)).getOrDefault(id, List.of())) {
+            if (line.orderLineId() != null) {
+                outstanding.put(line.orderLineId(), ProductRules.plain(line.outstanding()));
+            }
+        }
+        return new InvoiceableDispatch(row.id(), row.number(), row.status(), row.customerId(), row.orderId(),
+                outstanding);
+    }
+
     // --- settings ---------------------------------------------------------------------------------
 
     @Transactional(readOnly = true)
