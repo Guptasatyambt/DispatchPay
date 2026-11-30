@@ -86,7 +86,7 @@ class OrderRepository {
             BigDecimal baseQuantity) {
     }
 
-    record DispatchRef(UUID id, String status, Instant createdAt) {
+    record DispatchRef(UUID id, String number, String status, Instant createdAt) {
     }
 
     /** Filters of {@link #search}; {@code null} fields do not filter. Dates are inclusive. */
@@ -368,6 +368,14 @@ class OrderRepository {
                 .update();
     }
 
+    /** Adds a signed base quantity to what the line has dispatched; a reversal subtracts. */
+    void addDispatched(UUID lineId, BigDecimal baseQuantity) {
+        jdbc.sql("UPDATE sales_order_line SET dispatched_quantity = dispatched_quantity + :quantity WHERE id = :id")
+                .param("id", lineId)
+                .param("quantity", baseQuantity)
+                .update();
+    }
+
     /** Lines of the orders in line order, by order. */
     Map<UUID, List<LineRow>> findLines(UUID businessId, Collection<UUID> orderIds) {
         if (orderIds.isEmpty()) {
@@ -514,14 +522,14 @@ class OrderRepository {
     /** Dispatches created from the order, oldest first. */
     List<DispatchRef> findDispatches(UUID businessId, UUID orderId) {
         return jdbc.sql("""
-                        SELECT id, status, created_at FROM dispatch
+                        SELECT id, number, status, created_at FROM dispatch
                         WHERE business_id = :businessId AND order_id = :orderId
                         ORDER BY created_at, id
                         """)
                 .param("businessId", businessId)
                 .param("orderId", orderId)
-                .query((rs, rowNum) -> new DispatchRef(rs.getObject("id", UUID.class), rs.getString("status"),
-                        instant(rs, "created_at")))
+                .query((rs, rowNum) -> new DispatchRef(rs.getObject("id", UUID.class), rs.getString("number"),
+                        rs.getString("status"), instant(rs, "created_at")))
                 .list();
     }
 

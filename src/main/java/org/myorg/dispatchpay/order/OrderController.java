@@ -13,6 +13,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.myorg.dispatchpay.dispatch.DispatchService;
 import org.myorg.dispatchpay.dispatch.DispatchService.DispatchView;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.order.OrderService.CancelCommand;
@@ -120,12 +121,14 @@ public class OrderController {
     }
 
     private final OrderService orderService;
+    private final DispatchService dispatchService;
     private final IdempotentCommandExecutor idempotentExecutor;
     private final JsonMapper jsonMapper;
 
-    public OrderController(OrderService orderService, IdempotentCommandExecutor idempotentExecutor,
-            JsonMapper jsonMapper) {
+    public OrderController(OrderService orderService, DispatchService dispatchService,
+            IdempotentCommandExecutor idempotentExecutor, JsonMapper jsonMapper) {
         this.orderService = orderService;
+        this.dispatchService = dispatchService;
         this.idempotentExecutor = idempotentExecutor;
         this.jsonMapper = jsonMapper;
     }
@@ -257,7 +260,8 @@ public class OrderController {
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "orders.dispatch-drafts.create",
                 idempotencyKey, new DispatchDraftPayload(access.businessId(), orderId, command));
         return idempotentExecutor
-                .execute(request, DispatchView.class, () -> orderService.createDispatchDraft(access, orderId, command))
+                .execute(request, DispatchView.class, () -> dispatchService.describe(access,
+                        orderService.createDispatchDraft(access, orderId, command)))
                 .toResponse(HttpStatus.CREATED);
     }
 

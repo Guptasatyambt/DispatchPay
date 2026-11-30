@@ -82,6 +82,21 @@ class AuditRepository {
                 .list();
     }
 
+    /** Oldest first, at most {@code limit}. */
+    List<AuditRow> findForResource(UUID businessId, String resourceType, String resourceId, int limit) {
+        return jdbc.sql("""
+                        SELECT * FROM audit_event
+                        WHERE business_id = :businessId AND resource_type = :resourceType AND resource_id = :resourceId
+                        ORDER BY occurred_at, id LIMIT :limit
+                        """)
+                .param("businessId", businessId)
+                .param("resourceType", resourceType)
+                .param("resourceId", resourceId)
+                .param("limit", limit)
+                .query(AuditRepository::map)
+                .list();
+    }
+
     long count(Filter filter) {
         return bind(jdbc.sql("SELECT count(*) FROM audit_event" + WHERE), filter)
                 .query(Long.class)

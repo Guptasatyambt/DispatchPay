@@ -311,6 +311,63 @@ public class StockService {
         return ids;
     }
 
+    // --- M07 dispatches and returns ---------------------------------------------------------------
+
+    /** Documents of other modules that move stock: the movement type and direction of each. */
+    public enum DocumentSource {
+        DISPATCH(StockMovementType.DISPATCH, true),
+        DISPATCH_REVERSAL(StockMovementType.DISPATCH_REVERSAL, false),
+        SALES_RETURN(StockMovementType.RETURN, false);
+
+        private final StockMovementType type;
+        private final boolean outward;
+
+        DocumentSource(StockMovementType type, boolean outward) {
+            this.type = type;
+            this.outward = outward;
+        }
+    }
+
+    /**
+     * One line of such a document.
+     *
+     * @param label    how errors name the product (its SKU)
+     * @param line     the document's line number; a document line posts at most one movement
+     * @param quantity positive, as entered and in the base unit
+     */
+    public record DocumentLine(UUID productId, String label, int line, StockQuantity quantity) {
+    }
+
+    /** The movement posted for a document line; balances in the base unit. */
+    public record PostedLine(UUID movementId, BigDecimal balanceBefore, BigDecimal balanceAfter) {
+    }
+
+    /**
+     * Posts one movement per line of a dispatch, reversal or return into {@code godownId}, under the
+     * same locks and floor as every other posting: a dispatch that would take a balance below zero
+     * fails with {@link ErrorCode#INSUFFICIENT_STOCK} and posts nothing. The caller has checked access
+     * and audits the document; runs inside its transaction.
+     *
+     * @return the movement of each line, in the order given
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<PostedLine> postDocument(UUID businessId, UUID membershipId, DocumentSource source, UUID sourceId,
+            UUID godownId, List<DocumentLine> lines, Instant now) {
+        List<Posting> postings = new ArrayList<>();
+        for (DocumentLine line : lines) {
+            StockQuantity quantity = line.quantity();
+            if (source.outward) {
+                quantity = new StockQuantity(quantity.entered().negate(), quantity.unit(), quantity.factor(),
+                        quantity.base().negate());
+            }
+            postings.add(new Posting(godownId, line.productId(), line.label(), source.type, quantity, source.name(),
+                    sourceId, line.line()));
+        }
+        return ledger.post(businessId, membershipId, membershipId, now, postings).stream()
+                .map(posted -> new PostedLine(posted.movementId(), posted.balanceBefore(), posted.balanceAfter()))
+                .toList();
+    }
+
     // --- posting ----------------------------------------------------------------------------------
 
     /** A validated request line. */
@@ -368,6 +425,8 @@ public class StockService {
             case OPENING -> "stock.opening";
             case INWARD -> "stock.inward";
             case ADJUSTMENT -> "stock.adjust";
+            case DISPATCH, DISPATCH_REVERSAL, RETURN ->
+                    throw new IllegalArgumentException(type + " is not posted by a stock document");
         };
         audit.append(AuditEvent.manual(access.businessId(), access.membershipId(), action, DOCUMENT, id, changes));
         return new StockDocumentView(id, type, godownId, reference, reason, note, access.membershipId(), now, views);

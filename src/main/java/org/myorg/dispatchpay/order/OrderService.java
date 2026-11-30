@@ -26,9 +26,9 @@ import org.myorg.dispatchpay.catalog.ProductService.OrderProduct;
 import org.myorg.dispatchpay.catalog.Unit;
 import org.myorg.dispatchpay.customer.CustomerService;
 import org.myorg.dispatchpay.customer.CustomerService.OrderCustomer;
-import org.myorg.dispatchpay.dispatch.DispatchService;
-import org.myorg.dispatchpay.dispatch.DispatchService.DispatchView;
-import org.myorg.dispatchpay.dispatch.DispatchService.DraftLine;
+import org.myorg.dispatchpay.dispatch.DispatchDrafts;
+import org.myorg.dispatchpay.dispatch.DispatchDrafts.DispatchDetails;
+import org.myorg.dispatchpay.dispatch.DispatchDrafts.DraftLine;
 import org.myorg.dispatchpay.godown.GodownService;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.iam.access.Permission;
@@ -174,7 +174,8 @@ public class OrderService {
             Instant cancelledAt, List<CancellationLineView> lines) {
     }
 
-    public record DispatchRef(UUID id, String status, Instant createdAt) {
+    /** @param number assigned when the dispatch is confirmed */
+    public record DispatchRef(UUID id, String number, String status, Instant createdAt) {
     }
 
     /**
@@ -228,19 +229,19 @@ public class OrderService {
     private final CustomerService customers;
     private final ProductService products;
     private final GodownService godowns;
-    private final DispatchService dispatches;
+    private final DispatchDrafts dispatchDrafts;
     private final AuditWriter audit;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
     public OrderService(OrderRepository orders, CustomerService customers, ProductService products,
-            GodownService godowns, DispatchService dispatches, AuditWriter audit, JsonMapper jsonMapper,
+            GodownService godowns, DispatchDrafts dispatchDrafts, AuditWriter audit, JsonMapper jsonMapper,
             Clock clock) {
         this.orders = orders;
         this.customers = customers;
         this.products = products;
         this.godowns = godowns;
-        this.dispatches = dispatches;
+        this.dispatchDrafts = dispatchDrafts;
         this.audit = audit;
         this.jsonMapper = jsonMapper;
         this.clock = clock;
@@ -637,19 +638,34 @@ public class OrderService {
      * over-fulfil the order. Has no stock effect. Runs inside the idempotent command's transaction.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public DispatchView createDispatchDraft(BusinessAccess access, UUID id, DispatchDraftCommand command) {
+    public UUID createDispatchDraft(BusinessAccess access, UUID id, DispatchDraftCommand command) {
         access.require(Permission.DISPATCH_CREATE);
         String note = text("note", command.note(), NOTE_MAX);
-        UUID businessId = access.businessId();
+        DispatchTake take = takeForDispatch(access, id, command.lines());
+        return dispatchDrafts.create(access.businessId(), access.membershipId(), take.customerId(), take.godownId(),
+                id, DispatchDetails.withNote(note), take.lines(), now());
+    }
+
+    /** What a dispatch of an order takes from it: the order's customer and godown, and the draft lines. */
+    public record DispatchTake(UUID customerId, UUID godownId, List<DraftLine> lines) {
+    }
+
+    /**
+     * Locks an open order and turns the requested quantities (each in its order line's unit), or every
+     * remaining quantity when none are given, into dispatch draft lines, each within what is neither
+     * dispatched nor cancelled now. The caller checks its own permission; runs inside its transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public DispatchTake takeForDispatch(BusinessAccess access, UUID id, List<QuantityInput> requested) {
         OrderRow order = lock(access, id);
         if (!order.status().open()) {
             throw new ApiException(ErrorCode.INVALID_ORDER_STATE,
                     "Dispatches can only be drafted from a confirmed order that is not closed; this one is "
                             + order.status());
         }
-        List<LineRow> lines = orders.findLines(businessId, List.of(id)).getOrDefault(id, List.of());
-        boolean all = command.lines() == null || command.lines().isEmpty();
-        List<Taken> taken = all ? everythingRemaining(lines) : taken(lines, command.lines(), "dispatch");
+        List<LineRow> lines = orders.findLines(access.businessId(), List.of(id)).getOrDefault(id, List.of());
+        boolean all = requested == null || requested.isEmpty();
+        List<Taken> taken = all ? everythingRemaining(lines) : taken(lines, requested, "dispatch");
         if (taken.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_ORDER_STATE, "Nothing is left to dispatch on this order");
         }
@@ -657,8 +673,94 @@ public class OrderService {
                 .map(take -> new DraftLine(take.line().productId(), take.line().sku(), take.line().baseUnit(),
                         take.line().id(), take.quantity(), take.unit(), take.factor(), take.baseQuantity()))
                 .toList();
-        return dispatches.createDraft(businessId, access.membershipId(), order.customerId(), order.godownId(), id,
-                note, draft, now());
+        return new DispatchTake(order.customerId(), order.godownId(), draft);
+    }
+
+    // --- M07 fulfilment ---------------------------------------------------------------------------
+
+    /** What a dispatch changes on an order: confirming adds dispatched quantities, a reversal takes them back. */
+    public enum Fulfilment {
+        DISPATCH, REVERSAL
+    }
+
+    /** An order line as a dispatch sees it; quantities in the base unit. */
+    public record FulfilmentLine(UUID id, UUID productId, String sku, String baseUnit, BigDecimal baseQuantity,
+            BigDecimal dispatchedQuantity, BigDecimal cancelledQuantity, BigDecimal remainingQuantity) {
+    }
+
+    /** @param lines by order line id */
+    public record FulfilmentOrder(UUID id, String number, OrderStatus status, Map<UUID, FulfilmentLine> lines) {
+    }
+
+    /**
+     * Locks the order of a dispatch until the caller's transaction ends, so confirmations,
+     * reversals, cancellations and drafts of the same order happen one at a time. Callers lock the
+     * dispatch first, then the order, then stock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public FulfilmentOrder lockForFulfilment(UUID businessId, UUID id) {
+        OrderRow order = orders.lock(businessId, id).orElseThrow(OrderService::notFound);
+        Map<UUID, FulfilmentLine> lines = new LinkedHashMap<>();
+        for (LineRow line : orders.findLines(businessId, List.of(id)).getOrDefault(id, List.of())) {
+            lines.put(line.id(), new FulfilmentLine(line.id(), line.productId(), line.sku(), line.baseUnit(),
+                    ProductRules.plain(line.baseQuantity()), ProductRules.plain(line.dispatchedQuantity()),
+                    ProductRules.plain(line.cancelledQuantity()), ProductRules.plain(line.remaining())));
+        }
+        return new FulfilmentOrder(order.id(), order.number(), order.status(), lines);
+    }
+
+    /**
+     * Applies a confirmed dispatch (adding) or a reversal (subtracting) to the order locked with
+     * {@link #lockForFulfilment}; the caller has checked the quantities against it. The order's
+     * status follows what remains: FULFILLED once nothing does, otherwise PARTIALLY_DISPATCHED while
+     * anything is dispatched, else CONFIRMED, so a reversal reopens a fulfilled order. Each change
+     * is the order's next committed revision.
+     *
+     * @param documentId    the dispatch, or the reversal
+     * @param baseQuantities positive base quantities by order line id
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordFulfilment(BusinessAccess access, UUID id, Fulfilment kind, UUID documentId,
+            Map<UUID, BigDecimal> baseQuantities) {
+        UUID businessId = access.businessId();
+        OrderRow order = orders.find(businessId, id).orElseThrow(OrderService::notFound);
+        Map<UUID, LineRow> before = new HashMap<>();
+        orders.findLines(businessId, List.of(id)).getOrDefault(id, List.of())
+                .forEach(line -> before.put(line.id(), line));
+        baseQuantities.forEach((lineId, quantity) -> orders.addDispatched(lineId,
+                kind == Fulfilment.DISPATCH ? quantity : quantity.negate()));
+        List<LineRow> after = orders.findLines(businessId, List.of(id)).get(id);
+        boolean anyDispatched = after.stream().anyMatch(line -> line.dispatchedQuantity().signum() > 0);
+        OrderStatus status = after.stream().allMatch(line -> line.remaining().signum() == 0)
+                ? (anyDispatched ? OrderStatus.FULFILLED : OrderStatus.CANCELLED)
+                : (anyDispatched ? OrderStatus.PARTIALLY_DISPATCHED : OrderStatus.CONFIRMED);
+
+        Instant now = now();
+        int revision = order.revision() + 1;
+        orders.updateStatus(id, status, revision, access.membershipId(), now);
+        commitRevision(access, id, revision, kind.name(), now);
+
+        List<Map<String, Object>> auditLines = new ArrayList<>();
+        for (LineRow line : after) {
+            BigDecimal quantity = baseQuantities.get(line.id());
+            if (quantity == null) {
+                continue;
+            }
+            Map<String, Object> auditLine = new LinkedHashMap<>();
+            auditLine.put("orderLineId", line.id());
+            auditLine.put("productId", line.productId());
+            auditLine.put("baseQuantity", ProductRules.plain(quantity));
+            auditLine.put("dispatchedBefore", ProductRules.plain(before.get(line.id()).dispatchedQuantity()));
+            auditLine.put("dispatchedAfter", ProductRules.plain(line.dispatchedQuantity()));
+            auditLines.add(auditLine);
+        }
+        Map<String, AuditChange> changes = new LinkedHashMap<>();
+        diff(changes, "status", order.status().name(), status.name());
+        changes.put(kind == Fulfilment.DISPATCH ? "dispatchId" : "reversalId", new AuditChange(null, documentId));
+        changes.put("lines", new AuditChange(null, auditLines));
+        changes.put("revision", new AuditChange(order.revision(), revision));
+        audit.append(AuditEvent.manual(businessId, access.membershipId(),
+                kind == Fulfilment.DISPATCH ? "order.dispatch" : "order.dispatch-reversal", RESOURCE, id, changes));
     }
 
     /** A quantity taken off an order line, as entered and in the base unit. */
@@ -765,7 +867,7 @@ public class OrderService {
                     cancelledLines.getOrDefault(cancellation.id(), List.of())));
         }
         List<DispatchRef> dispatchRefs = orders.findDispatches(businessId, row.id()).stream()
-                .map(ref -> new DispatchRef(ref.id(), ref.status(), ref.createdAt()))
+                .map(ref -> new DispatchRef(ref.id(), ref.number(), ref.status(), ref.createdAt()))
                 .toList();
         return new OrderView(row.id(), row.number(), row.status(), new CustomerRef(row.customerId(), row.customerName()),
                 row.godownId(), row.godownName(), row.requestedDate(), row.promisedDate(), row.note(), row.revision(),

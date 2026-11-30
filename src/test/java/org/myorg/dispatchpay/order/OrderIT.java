@@ -598,7 +598,7 @@ class OrderIT extends IntegrationTest {
                 .list();
     }
 
-    /** Stands in for M07 dispatch confirmation, which is not built yet. */
+    /** A shortcut for confirmed dispatches (M07), so these tests need no stock. */
     private void dispatched(String lineId, String baseQuantity) {
         jdbc.sql("UPDATE sales_order_line SET dispatched_quantity = CAST(:quantity AS numeric) WHERE id = :id")
                 .param("quantity", baseQuantity)

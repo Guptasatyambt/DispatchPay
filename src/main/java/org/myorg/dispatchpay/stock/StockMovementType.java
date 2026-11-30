@@ -11,5 +11,11 @@ public enum StockMovementType {
     /** Goods received into a godown. */
     INWARD,
     /** A signed correction with a reason. */
-    ADJUSTMENT
+    ADJUSTMENT,
+    /** Goods sent to a customer by a confirmed dispatch; always negative. */
+    DISPATCH,
+    /** Goods of a confirmed dispatch taken back into stock by its reversal. */
+    DISPATCH_REVERSAL,
+    /** Returned goods restocked after inspection. */
+    RETURN
 }
