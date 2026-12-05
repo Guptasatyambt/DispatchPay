@@ -3,6 +3,7 @@ package org.myorg.dispatchpay.receivable;
 import java.util.List;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -42,6 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class InvoiceController {
 
     /** @param type {@code TAX} or {@code OTHER}; a tax charge without a label is labelled "Tax" */
+    @Schema(name = "InvoiceChargeRequest")
     public record ChargeRequest(String type, @Size(max = InvoiceService.CHARGE_LABEL_MAX) String label, Long amount) {
     }
 
@@ -60,6 +62,7 @@ public class InvoiceController {
     public record LinkRequest(UUID invoiceId, @Valid InvoiceRequest invoice) {
     }
 
+    @Schema(name = "InvoiceOpeningBalanceRequest")
     public record OpeningBalanceRequest(@NotNull Long amount, @NotNull String asOfDate) {
     }
 
@@ -87,6 +90,8 @@ public class InvoiceController {
     }
 
     /**
+     * Lists invoices, newest first, with cursor pagination.
+     *
      * @param status      {@code OPEN} (something outstanding) or {@code SETTLED}
      * @param overdue     only open invoices past their due date
      * @param needsReview only invoices flagged by a dispatch reversal ({@code true}) or not ({@code false})
@@ -113,11 +118,13 @@ public class InvoiceController {
         return invoiceService.list(access, query, cursor, size);
     }
 
+    /** Returns an invoice with its amounts, linked dispatches, credits and outstanding balance. */
     @GetMapping("/v1/invoices/{id}")
     InvoiceView get(BusinessAccess access, @PathVariable String id) {
         return invoiceService.get(access, Params.id(id, InvoiceService::notFound));
     }
 
+    /** Clears the review flag a reversed dispatch raised, with a note on what was done about it. */
     @PostMapping("/v1/invoices/{id}/resolve-review")
     ResponseEntity<InvoiceView> resolveReview(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -135,6 +142,10 @@ public class InvoiceController {
 
     // --- M08.S02 dispatch links -------------------------------------------------------------------
 
+    /**
+     * Links a confirmed dispatch to an invoice of the same customer: an existing one (by id or number)
+     * or a new external invoice. Linking the same pair again changes nothing.
+     */
     @PostMapping("/v1/dispatches/{id}/invoice-link")
     ResponseEntity<InvoiceView> link(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -184,6 +195,8 @@ public class InvoiceController {
     }
 
     /**
+     * Returns the customer's statement: opening balance, invoices, credits and running balance.
+     *
      * @param from first date included; the whole history when omitted
      * @param to   last date included; today when omitted
      */

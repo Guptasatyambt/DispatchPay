@@ -34,6 +34,7 @@ public class InvoiceImportController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /** Starts an invoice import and returns a short-lived upload URL; requires {@code IMPORT_MANAGE}. Returns {@code 201}. */
     @PostMapping("/v1/invoice-imports")
     ResponseEntity<CreatedImport> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

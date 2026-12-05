@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditWriter;
@@ -88,9 +89,11 @@ public class InvoiceService {
 
     // --- views ------------------------------------------------------------------------------------
 
+    @Schema(name = "InvoiceCustomerView")
     public record CustomerView(UUID id, String name) {
     }
 
+    @Schema(name = "InvoiceChargeView")
     public record ChargeView(ChargeType type, String label, long amount) {
     }
 

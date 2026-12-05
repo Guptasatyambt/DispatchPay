@@ -2,6 +2,7 @@ package org.myorg.dispatchpay.receivable;
 
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
@@ -45,6 +46,7 @@ public class CreditController {
      * @param type one of {@link AdjustmentType}; {@code WRITE_OFF} needs a note
      * @param date today when omitted
      */
+    @Schema(name = "CreditAdjustmentRequest")
     public record AdjustmentRequest(UUID invoiceId, String type, Long amount, String date,
             @Size(max = CreditService.NOTE_MAX) String note) {
     }
@@ -71,6 +73,10 @@ public class CreditController {
 
     // --- credit notes -----------------------------------------------------------------------------
 
+    /**
+     * Creates a credit note pending approval ({@code 201}); it counts only once approved. Requires
+     * {@code RECEIVABLE_ADJUST}; against an invoice, it must fit what is outstanding.
+     */
     @PostMapping("/v1/credit-notes")
     ResponseEntity<CreditView> createCreditNote(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -86,6 +92,7 @@ public class CreditController {
                 .toResponse(HttpStatus.CREATED);
     }
 
+    /** Lists credit notes, newest first, with cursor pagination. */
     @GetMapping("/v1/credit-notes")
     CursorPage<CreditView> listCreditNotes(BusinessAccess access,
             @RequestParam(required = false) String customerId,
@@ -96,11 +103,17 @@ public class CreditController {
         return list(access, CreditKind.CREDIT_NOTE, customerId, invoiceId, status, cursor, size);
     }
 
+    /** Returns a credit note. */
     @GetMapping("/v1/credit-notes/{id}")
     CreditView getCreditNote(BusinessAccess access, @PathVariable String id) {
         return creditService.get(access, CreditKind.CREDIT_NOTE, parse(CreditKind.CREDIT_NOTE, id));
     }
 
+    /**
+     * Approves a pending credit note. The approver needs {@code RECEIVABLE_ADJUST} and must differ from
+     * its creator unless they are the owner; against an invoice it must still fit what is outstanding
+     * ({@code 409 OVER_ADJUSTMENT} otherwise).
+     */
     @PostMapping("/v1/credit-notes/{id}/approve")
     ResponseEntity<CreditView> approveCreditNote(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -109,6 +122,7 @@ public class CreditController {
         return decide(access, idempotencyKey, CreditKind.CREDIT_NOTE, id, body, true);
     }
 
+    /** Rejects a pending credit note; it then never counts. */
     @PostMapping("/v1/credit-notes/{id}/reject")
     ResponseEntity<CreditView> rejectCreditNote(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -119,6 +133,10 @@ public class CreditController {
 
     // --- adjustments ------------------------------------------------------------------------------
 
+    /**
+     * Creates a receivable adjustment against an invoice, pending approval ({@code 201}); it counts
+     * only once approved. Requires {@code RECEIVABLE_ADJUST}.
+     */
     @PostMapping("/v1/receivable-adjustments")
     ResponseEntity<CreditView> createAdjustment(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -134,6 +152,7 @@ public class CreditController {
                 .toResponse(HttpStatus.CREATED);
     }
 
+    /** Lists receivable adjustments, newest first, with cursor pagination. */
     @GetMapping("/v1/receivable-adjustments")
     CursorPage<CreditView> listAdjustments(BusinessAccess access,
             @RequestParam(required = false) String customerId,
@@ -144,11 +163,17 @@ public class CreditController {
         return list(access, CreditKind.ADJUSTMENT, customerId, invoiceId, status, cursor, size);
     }
 
+    /** Returns a receivable adjustment. */
     @GetMapping("/v1/receivable-adjustments/{id}")
     CreditView getAdjustment(BusinessAccess access, @PathVariable String id) {
         return creditService.get(access, CreditKind.ADJUSTMENT, parse(CreditKind.ADJUSTMENT, id));
     }
 
+    /**
+     * Approves a pending adjustment. The approver needs {@code RECEIVABLE_ADJUST} and must differ from
+     * its creator unless they are the owner; it must still fit what the invoice has outstanding
+     * ({@code 409 OVER_ADJUSTMENT} otherwise).
+     */
     @PostMapping("/v1/receivable-adjustments/{id}/approve")
     ResponseEntity<CreditView> approveAdjustment(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -157,6 +182,7 @@ public class CreditController {
         return decide(access, idempotencyKey, CreditKind.ADJUSTMENT, id, body, true);
     }
 
+    /** Rejects a pending adjustment; it then never counts. */
     @PostMapping("/v1/receivable-adjustments/{id}/reject")
     ResponseEntity<CreditView> rejectAdjustment(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

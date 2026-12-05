@@ -59,6 +59,10 @@ public class ImportController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /**
+     * Starts an import and returns a short-lived upload URL for the file; requires {@code IMPORT_MANAGE}.
+     * Returns {@code 201}. Upload exactly {@code sizeBytes} bytes, then call {@code validate}.
+     */
     @PostMapping
     ResponseEntity<CreatedImport> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -74,6 +78,10 @@ public class ImportController {
                 .toResponse(HttpStatus.CREATED);
     }
 
+    /**
+     * Queues validation of the uploaded file; requires {@code IMPORT_MANAGE}. Returns {@code 202}; poll the
+     * import for the result. Not uploaded yet → {@code 409 FILE_NOT_UPLOADED}; already validated → {@code 409}.
+     */
     @PostMapping("/{id}/validate")
     ResponseEntity<ImportView> validate(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -95,6 +103,10 @@ public class ImportController {
         return importService.get(access, parse(id), errorsOnly, page);
     }
 
+    /**
+     * Queues an all-or-nothing commit of a validated import; requires {@code IMPORT_MANAGE}. Returns
+     * {@code 202}; poll the import for the result. Rows with errors → {@code IMPORT_COMMIT_UNAVAILABLE}.
+     */
     @PostMapping("/{id}/commit")
     ResponseEntity<ImportView> commit(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

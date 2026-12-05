@@ -78,16 +78,23 @@ public class WorkerController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /** Lists the workers of the business. Owner only. */
     @GetMapping
     PageResponse<WorkerSummary> list(BusinessAccess access, PageQuery page) {
         return workerService.list(access, page);
     }
 
+    /** Returns a worker with their permissions and godowns. Owner only. */
     @GetMapping("/{id}")
     WorkerDetail get(BusinessAccess access, @PathVariable String id) {
         return workerService.get(access, parse(id));
     }
 
+    /**
+     * Replaces the worker's permissions with the given set.
+     * Owner only; requires the worker's current {@code version} ({@code 409} when stale) and an
+     * {@code Idempotency-Key}. Unknown permission codes reject the whole request.
+     */
     @PutMapping("/{id}/permissions")
     ResponseEntity<WorkerDetail> replacePermissions(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -98,6 +105,11 @@ public class WorkerController {
                 workerService::replacePermissions);
     }
 
+    /**
+     * Replaces the godowns the worker may act in with the given set.
+     * Owner only; requires the worker's current {@code version} ({@code 409} when stale) and an
+     * {@code Idempotency-Key}.
+     */
     @PutMapping("/{id}/godowns")
     ResponseEntity<WorkerDetail> replaceGodowns(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -116,6 +128,7 @@ public class WorkerController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /** Suspends the worker, ending their access to the business at once. Owner only. */
     @PostMapping("/{id}/suspend")
     WorkerDetail suspend(BusinessAccess access, @PathVariable String id) {
         return workerService.suspend(access, parse(id));

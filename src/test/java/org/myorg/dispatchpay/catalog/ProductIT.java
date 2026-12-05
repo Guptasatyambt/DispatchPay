@@ -407,7 +407,7 @@ class ProductIT extends IntegrationTest {
         conversions(product, "[{\"unit\":\"BOX\",\"factor\":10}]", 1)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conversions.length()").value(1))
-                .andExpect(jsonPath("$.conversions[0].factor").value(10));
+                .andExpect(jsonPath("$.conversions[0].factor").value("10"));
         conversions(product, "[]", 2)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conversions").isEmpty());
@@ -422,9 +422,27 @@ class ProductIT extends IntegrationTest {
                 + "{\"unit\":\"QUINTAL\",\"factor\":100}]", 0)
                 .andExpect(status().isOk());
         assertThat(iam.read(iam.getScoped(owner, businessId, "/v1/products/" + rice)).get("conversions").toString())
-                .contains("\"BAG\",\"factor\":25.5").contains("\"G\",\"factor\":0.001");
+                .contains("\"BAG\",\"factor\":\"25.5\"").contains("\"G\",\"factor\":\"0.001\"")
+                .contains("\"QUINTAL\",\"factor\":\"100\"");
         // One piece is a twelfth of a dozen, rounded to six places.
         conversions(eggs, "[{\"unit\":\"PCS\",\"factor\":0.083333}]", 0).andExpect(status().isOk());
+    }
+
+    /** Decimals go out as strings so clients that parse JSON numbers as doubles keep all 19 digits. */
+    @Test
+    void decimalsTravelAsExactStringsAndIntegersStayNumbers() throws Exception {
+        UUID rice = id(create(owner, businessId, "RICE", "Basmati Rice", "KG", newKey()));
+
+        // 19 significant digits, sent once as a number and once as a string; a double would round both.
+        conversions(rice, "[{\"unit\":\"BAG\",\"factor\":1234567890123.123456},"
+                + "{\"unit\":\"BOX\",\"factor\":\"9999999999999.999999\"}]", 0)
+                .andExpect(status().isOk());
+
+        JsonNode detail = iam.read(iam.getScoped(owner, businessId, "/v1/products/" + rice));
+        assertThat(detail.get("conversions").toString()).isEqualTo(
+                "[{\"unit\":\"BAG\",\"factor\":\"1234567890123.123456\"},"
+                        + "{\"unit\":\"BOX\",\"factor\":\"9999999999999.999999\"}]");
+        assertThat(detail.get("version").isNumber()).isTrue();
     }
 
     @Test
@@ -450,7 +468,7 @@ class ProductIT extends IntegrationTest {
         }
         JsonNode detail = iam.read(iam.getScoped(owner, businessId, "/v1/products/" + rice));
         assertThat(detail.get("version").asLong()).isEqualTo(1);
-        assertThat(detail.get("conversions").toString()).isEqualTo("[{\"unit\":\"BAG\",\"factor\":25}]");
+        assertThat(detail.get("conversions").toString()).isEqualTo("[{\"unit\":\"BAG\",\"factor\":\"25\"}]");
 
         UUID eggs = id(create(owner, businessId, "EGGS", "Eggs", "PCS", newKey()));
         conversions(eggs, "[{\"unit\":\"DOZEN\",\"factor\":10}]", 0)

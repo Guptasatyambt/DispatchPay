@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -66,11 +67,13 @@ public class OrderController {
      * @param discountPercent 0 to 100, up to 2 decimals
      * @param taxRate         percent charged on the discounted amount, 0 to 100, up to 2 decimals
      */
+    @Schema(name = "OrderLineRequest")
     public record LineRequest(@NotNull UUID productId, @NotNull BigDecimal quantity, @Size(max = 16) String unit,
             Long unitPrice, BigDecimal discountPercent, BigDecimal taxRate) {
     }
 
     /** An untaxed extra charge such as freight; {@code amount} in paise. */
+    @Schema(name = "OrderChargeRequest")
     public record ChargeRequest(String label, Long amount) {
     }
 
@@ -84,6 +87,7 @@ public class OrderController {
             @Size(max = OrderService.MAX_CHARGES) List<@NotNull ChargeRequest> charges) {
     }
 
+    @Schema(name = "OrderConfirmRequest")
     public record ConfirmRequest(@NotNull Long version) {
     }
 
@@ -95,6 +99,7 @@ public class OrderController {
      * @param reason one of {@link CancellationReason}; {@code OTHER} needs a note
      * @param lines  quantities to cancel; every remaining quantity when omitted (the only choice for a draft)
      */
+    @Schema(name = "OrderCancelRequest")
     public record CancelRequest(String reason, @Size(max = OrderService.NOTE_MAX) String note,
             @Size(max = OrderService.MAX_LINES) List<@NotNull QuantityRequest> lines) {
     }
@@ -134,6 +139,8 @@ public class OrderController {
     }
 
     /**
+     * Lists orders, newest first, with cursor pagination.
+     *
      * @param status        one or more {@link OrderStatus}, comma-separated or repeated
      * @param requestedFrom first requested date included
      * @param requestedTo   last requested date included
@@ -161,11 +168,15 @@ public class OrderController {
         return orderService.list(access, query, cursor, size);
     }
 
+    /** Returns an order with its lines, charges and totals. */
     @GetMapping("/{id}")
     OrderView get(BusinessAccess access, @PathVariable String id) {
         return orderService.get(access, parse(id));
     }
 
+    /**
+     * Creates a draft order ({@code 201}). Nothing is reserved, posted or owed until it is confirmed.
+     */
     @PostMapping
     ResponseEntity<OrderView> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -213,6 +224,11 @@ public class OrderController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /**
+     * Confirms a draft at its current {@code version}: prices every line, assigns the order number and
+     * stores revision 1. The customer's credit limit, when set, must cover this order plus their other
+     * open orders and what they owe. Confirming a confirmed order returns it unchanged.
+     */
     @PostMapping("/{id}/confirm")
     ResponseEntity<OrderView> confirm(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -228,6 +244,10 @@ public class OrderController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /**
+     * Cancels a draft whole, or the given (by default all remaining) quantities of a confirmed order,
+     * with a reason. Dispatched history is kept; once nothing remains the order closes.
+     */
     @PostMapping("/{id}/cancel")
     ResponseEntity<OrderView> cancel(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -247,6 +267,10 @@ public class OrderController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /**
+     * Creates a draft dispatch from a confirmed order ({@code 201}) for the given quantities, or
+     * every remaining quantity when the body is omitted. Has no stock effect.
+     */
     @PostMapping("/{id}/dispatch-drafts")
     ResponseEntity<DispatchView> createDispatchDraft(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

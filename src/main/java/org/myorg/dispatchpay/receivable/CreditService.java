@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditWriter;
@@ -70,6 +71,7 @@ public class CreditService {
     public record NewAdjustment(UUID invoiceId, AdjustmentType type, Long amount, LocalDate date, String note) {
     }
 
+    @Schema(name = "CreditCustomerView")
     public record CustomerView(UUID id, String name) {
     }
 

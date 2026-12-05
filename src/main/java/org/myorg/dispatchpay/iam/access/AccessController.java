@@ -43,6 +43,7 @@ public class AccessController {
         this.users = users;
     }
 
+    /** Returns the signed-in user and the businesses they belong to. */
     @GetMapping("/me")
     MeResponse me(@AuthenticationPrincipal Jwt jwt) {
         UUID userId = UUID.fromString(jwt.getSubject());
@@ -52,6 +53,7 @@ public class AccessController {
         return new MeResponse(userId, mobile, accessService.memberships(userId));
     }
 
+    /** Returns the caller's role, permissions and godown scope in the selected business. */
     @GetMapping("/permissions")
     PermissionsResponse permissions(BusinessAccess access) {
         List<Permission> permissions = access.permissions().stream().sorted().toList();

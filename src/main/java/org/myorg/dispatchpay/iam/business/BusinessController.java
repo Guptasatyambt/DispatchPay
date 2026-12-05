@@ -61,6 +61,10 @@ public class BusinessController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /**
+     * Creates a business owned by the caller.
+     * {@code timezone} defaults to {@code Asia/Kolkata}. Takes an {@code Idempotency-Key}; answers {@code 201}.
+     */
     @PostMapping
     ResponseEntity<BusinessCreated> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

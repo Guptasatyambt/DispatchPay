@@ -47,6 +47,10 @@ public class SessionController {
         this.sessionService = sessionService;
     }
 
+    /**
+     * Signs out the current session, one named session, or every session of the user.
+     * Revoked access tokens are rejected immediately; returns the ids of the sessions revoked.
+     */
     @PostMapping("/revoke")
     RevokeResponse revoke(@Valid @RequestBody RevokeRequest body, @AuthenticationPrincipal Jwt jwt) {
         UUID userId = UUID.fromString(jwt.getSubject());

@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
@@ -72,6 +73,7 @@ public class ProductController {
             @PositiveOrZero @Max(PRICE_MAX) Long price) {
     }
 
+    @Schema(name = "ProductAddAliasRequest")
     public record AddAliasRequest(@NotBlank @Size(max = ProductRules.ALIAS_MAX) String alias) {
     }
 
@@ -114,11 +116,13 @@ public class ProductController {
         return productService.search(access, q, includeInactive, page);
     }
 
+    /** Returns a product with its aliases and unit conversions; requires {@code PRODUCT_READ}. */
     @GetMapping("/{id}")
     ProductDetail get(BusinessAccess access, @PathVariable String id) {
         return productService.get(access, parse(id));
     }
 
+    /** Creates a product; requires {@code PRODUCT_MANAGE}. Returns {@code 201}; a duplicate SKU is {@code 409}. */
     @PostMapping
     ResponseEntity<ProductDetail> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -168,6 +172,7 @@ public class ProductController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /** Adds an alias the product can be matched by; requires {@code PRODUCT_MANAGE}. Returns {@code 201}; a repeated alias is {@code 409}. */
     @PostMapping("/{id}/aliases")
     ResponseEntity<ProductDetail> addAlias(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

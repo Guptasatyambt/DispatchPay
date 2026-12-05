@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditHistoryService;
@@ -134,6 +135,7 @@ public class DispatchService {
 
     // --- views ------------------------------------------------------------------------------------
 
+    @Schema(name = "DispatchCustomerRef")
     public record CustomerRef(UUID id, String name) {
     }
 
@@ -166,6 +168,7 @@ public class DispatchService {
             Instant reversedAt, List<ReversalLineView> lines) {
     }
 
+    @Schema(name = "DispatchCancellationView")
     public record CancellationView(DispatchCancelReason reason, String note, UUID cancelledByMembershipId,
             Instant cancelledAt) {
     }

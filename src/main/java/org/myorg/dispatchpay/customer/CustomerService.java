@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditSource;
@@ -60,6 +61,7 @@ public class CustomerService {
     public record Credit(Integer paymentTermsDays, Long creditLimit) {
     }
 
+    @Schema(name = "CustomerAliasView")
     public record AliasView(UUID id, String alias, UUID approvedByMembershipId, Instant approvedAt) {
     }
 

@@ -52,6 +52,11 @@ public class InvitationController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /**
+     * Invites a mobile number to join the business as a worker and sends the invitation by SMS.
+     * Owner only; a newer invitation supersedes an open one for the same number. Takes an
+     * {@code Idempotency-Key}; answers {@code 201}, and a replay does not send the SMS again.
+     */
     @PostMapping
     ResponseEntity<InvitationCreated> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -70,6 +75,10 @@ public class InvitationController {
         return result.toResponse(HttpStatus.CREATED);
     }
 
+    /**
+     * Accepts an invitation with its token, making the caller a worker of the business.
+     * Answers {@code 201}; used, superseded and expired invitations are rejected. Takes an {@code Idempotency-Key}.
+     */
     @PostMapping("/accept")
     ResponseEntity<InvitationAccepted> accept(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

@@ -29,6 +29,11 @@ public class AuditController {
         this.historyService = historyService;
     }
 
+    /**
+     * Lists audit events of the business, newest first, optionally filtered by resource and time.
+     * Requires {@code AUDIT_READ}. {@code from} (inclusive) and {@code to} (exclusive) are ISO-8601
+     * instants such as {@code 2026-11-25T00:00:00Z}.
+     */
     @GetMapping
     PageResponse<AuditEventView> list(
             BusinessAccess access,

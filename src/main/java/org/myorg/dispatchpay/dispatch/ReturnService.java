@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditHistoryService;
@@ -89,9 +90,11 @@ public class ReturnService {
 
     // --- views ------------------------------------------------------------------------------------
 
+    @Schema(name = "ReturnDispatchRef")
     public record DispatchRef(UUID id, String number) {
     }
 
+    @Schema(name = "ReturnCustomerRef")
     public record CustomerRef(UUID id, String name) {
     }
 

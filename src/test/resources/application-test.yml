@@ -12,3 +12,7 @@ dispatchpay:
       limits:
         request-per-ip: { limit: 10, window: 1h }
         verify-per-ip: { limit: 50, window: 1h }
+
+springdoc:
+  api-docs:
+    enabled: true

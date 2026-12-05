@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -50,6 +51,7 @@ public class StockController {
      * @param quantity positive for inward stock; signed for adjustments
      * @param unit     any unit the product counts in; its base unit when omitted
      */
+    @Schema(name = "StockLineRequest")
     public record LineRequest(@NotNull UUID productId, @NotNull BigDecimal quantity, @Size(max = 16) String unit) {
     }
 
@@ -67,6 +69,7 @@ public class StockController {
     }
 
     /** @param reason one of {@link AdjustmentReason}; {@code OTHER} needs a note */
+    @Schema(name = "StockAdjustmentRequest")
     public record AdjustmentRequest(
             @NotNull UUID godownId,
             @NotBlank String reason,
@@ -89,6 +92,7 @@ public class StockController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /** Lists stock balances per godown and product; requires {@code STOCK_READ}. {@code nonZero} hides empty balances. */
     @GetMapping("/balances")
     PageResponse<BalanceView> balances(
             @RequestParam(required = false) String godownId,
@@ -100,6 +104,8 @@ public class StockController {
     }
 
     /**
+     * Lists stock movements, newest first, a cursor page at a time.
+     *
      * @param from    first posting instant included (ISO-8601)
      * @param to      posting instant excluded (ISO-8601)
      * @param cursor  {@code nextCursor} of the previous page
@@ -120,6 +126,10 @@ public class StockController {
         return stockService.movements(access, query, cursor, size);
     }
 
+    /**
+     * Posts an inward stock document (source {@code INWARD} by default, or {@code OPENING}); requires
+     * {@code STOCK_INWARD}. Returns {@code 201}.
+     */
     @PostMapping("/inwards")
     ResponseEntity<StockDocumentView> inward(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -137,6 +147,10 @@ public class StockController {
                 .toResponse(HttpStatus.CREATED);
     }
 
+    /**
+     * Posts a stock adjustment with a {@code reason}; {@code note} is required when the reason is {@code OTHER}.
+     * Requires {@code STOCK_ADJUST}. Returns {@code 201}.
+     */
     @PostMapping("/adjustments")
     ResponseEntity<StockDocumentView> adjust(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

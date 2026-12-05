@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -61,6 +62,7 @@ public class DispatchController {
      * A direct line ({@code productId}, {@code quantity}, optional {@code unit}) or a line of an
      * order's dispatch ({@code orderLineId} and {@code quantity} in the order line's unit).
      */
+    @Schema(name = "DispatchLineRequest")
     public record LineRequest(UUID productId, UUID orderLineId, BigDecimal quantity, @Size(max = 16) String unit) {
     }
 
@@ -81,10 +83,12 @@ public class DispatchController {
             @Size(max = DispatchService.MAX_LINES) List<@NotNull @Valid LineRequest> lines) {
     }
 
+    @Schema(name = "DispatchConfirmRequest")
     public record ConfirmRequest(@NotNull Long version) {
     }
 
     /** @param reason one of {@link DispatchCancelReason}; {@code OTHER} needs a note */
+    @Schema(name = "DispatchCancelRequest")
     public record CancelRequest(String reason, @Size(max = DispatchService.NOTE_MAX) String note) {
     }
 
@@ -131,6 +135,8 @@ public class DispatchController {
     }
 
     /**
+     * Lists dispatches, newest first, with cursor pagination.
+     *
      * @param status   one or more {@link DispatchStatus}, comma-separated or repeated
      * @param dateFrom first dispatch date included
      * @param dateTo   last dispatch date included
@@ -159,11 +165,16 @@ public class DispatchController {
         return dispatchService.list(access, query, cursor, size);
     }
 
+    /** Returns a dispatch with its lines, reversals and returns. */
     @GetMapping("/v1/dispatches/{id}")
     DispatchView get(BusinessAccess access, @PathVariable String id) {
         return dispatchService.get(access, parse(id));
     }
 
+    /**
+     * Creates a draft dispatch ({@code 201}), direct or for an open order; no stock moves.
+     * Order-linked quantities must be within what the order has remaining.
+     */
     @PostMapping("/v1/dispatches")
     ResponseEntity<DispatchView> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -212,6 +223,11 @@ public class DispatchController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /**
+     * Confirms a draft at its current {@code version}: posts one DISPATCH stock movement per line,
+     * adds the quantities to the order and assigns the dispatch number. Nothing is posted when stock or
+     * the order's remaining quantity falls short. Confirming a confirmed dispatch returns it unchanged.
+     */
     @PostMapping("/v1/dispatches/{id}/confirm")
     ResponseEntity<DispatchView> confirm(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -227,6 +243,9 @@ public class DispatchController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /**
+     * Cancels a draft with a reason (and a note for {@code OTHER}); a confirmed dispatch is reversed instead.
+     */
     @PostMapping("/v1/dispatches/{id}/cancel")
     ResponseEntity<DispatchView> cancel(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -242,6 +261,11 @@ public class DispatchController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /**
+     * Reverses the given quantities of a confirmed dispatch, or everything not yet reversed or returned,
+     * within the business's reversal window. Stock comes back into the godown, the order reopens and
+     * linked invoices are flagged for review.
+     */
     @PostMapping("/v1/dispatches/{id}/reverse")
     ResponseEntity<DispatchView> reverse(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -262,6 +286,7 @@ public class DispatchController {
 
     // --- settings ---------------------------------------------------------------------------------
 
+    /** Returns the business's dispatch settings, such as the reversal window. */
     @GetMapping("/v1/dispatch-settings")
     DispatchSettings settings(BusinessAccess access) {
         return dispatchService.settings(access);

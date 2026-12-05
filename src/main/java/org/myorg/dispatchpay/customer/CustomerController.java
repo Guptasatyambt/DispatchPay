@@ -5,6 +5,7 @@ import java.time.format.DateTimeParseException;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
@@ -80,9 +81,11 @@ public class CustomerController {
      * @param amount   paise, greater than zero
      * @param asOfDate ISO date; invoices dated on or before it are covered by this balance
      */
+    @Schema(name = "CustomerOpeningBalanceRequest")
     public record OpeningBalanceRequest(@NotNull Long amount, @NotNull String asOfDate) {
     }
 
+    @Schema(name = "CustomerAddAliasRequest")
     public record AddAliasRequest(@NotBlank @Size(max = CustomerRules.ALIAS_MAX) String alias) {
     }
 
@@ -111,11 +114,16 @@ public class CustomerController {
         return customerService.search(access, q, page);
     }
 
+    /** Returns a customer with its aliases; requires {@code CUSTOMER_READ}. Receivable figures appear only with {@code CUSTOMER_RECEIVABLES_READ}. */
     @GetMapping("/{id}")
     CustomerDetail get(BusinessAccess access, @PathVariable String id) {
         return customerService.get(access, parse(id));
     }
 
+    /**
+     * Creates a customer; requires {@code CUSTOMER_MANAGE}, plus {@code CUSTOMER_RECEIVABLES_READ} for credit
+     * terms and {@code INVOICE_MANAGE} for an opening balance. Returns {@code 201}; a duplicate username is {@code 409}.
+     */
     @PostMapping
     ResponseEntity<CustomerDetail> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -166,6 +174,7 @@ public class CustomerController {
                 .toResponse(HttpStatus.OK);
     }
 
+    /** Adds an alias the customer can be matched by; requires {@code CUSTOMER_MANAGE}. Returns {@code 201}; a repeated alias is {@code 409}. */
     @PostMapping("/{id}/aliases")
     ResponseEntity<CustomerDetail> addAlias(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

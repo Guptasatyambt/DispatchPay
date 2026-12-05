@@ -1,0 +1,317 @@
+package org.myorg.dispatchpay.platform.config;
+
+import java.lang.reflect.Method;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.HeaderParameter;
+import io.swagger.v3.oas.models.parameters.QueryParameter;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.security.SecurityRequirement;
+import io.swagger.v3.oas.models.security.SecurityScheme;
+import io.swagger.v3.oas.models.tags.Tag;
+import org.myorg.dispatchpay.iam.access.BusinessAccess;
+import org.myorg.dispatchpay.platform.pagination.PageQuery;
+import org.myorg.dispatchpay.platform.web.CorrelationId;
+import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
+import org.springdoc.core.customizers.GlobalOperationCustomizer;
+import org.springdoc.core.models.GroupedOpenApi;
+import org.springdoc.core.utils.SpringDocUtils;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.method.HandlerMethod;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * OpenAPI description of the HTTP API, one group per module (M01–M08) plus {@code all}; M00's
+ * cross-cutting conventions are in the API description and shared components. Served at
+ * {@code /v3/api-docs[/{group}]} and {@code /swagger-ui.html} only where
+ * {@code springdoc.api-docs.enabled} is true.
+ */
+@Configuration(proxyBeanMethods = false)
+class OpenApiConfig {
+
+    private static final String BEARER = "bearer";
+    private static final String PROBLEM = "Problem";
+    private static final String PROBLEM_JSON = "application/problem+json";
+
+    /** Endpoints open to anonymous callers; keep in step with {@code SecurityConfig}. */
+    private static final Set<String> PUBLIC_PATHS = Set.of(
+            "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/token/refresh");
+
+    private record ApiModule(String group, String title, String description) {
+    }
+
+    private static final ApiModule M01 = new ApiModule("m01-iam", "M01 Identity & access",
+            "OTP sign-in, sessions, businesses, current access, invitations and workers.");
+    private static final ApiModule M02 = new ApiModule("m02-audit", "M02 Audit",
+            "Append-only audit history of the selected business.");
+    private static final ApiModule M03 = new ApiModule("m03-masters", "M03 Godowns, products & customers",
+            "Master data: godowns, products with aliases and unit conversions, customers with aliases.");
+    private static final ApiModule M04 = new ApiModule("m04-imports", "M04 Imports",
+            "Spreadsheet imports: upload, validate, review errors, commit all-or-nothing.");
+    private static final ApiModule M05 = new ApiModule("m05-stock", "M05 Stock ledger",
+            "Balances, movements, inwards and adjustments.");
+    private static final ApiModule M06 = new ApiModule("m06-orders", "M06 Sales orders",
+            "Orders with pricing, tax, discounts and charges; revisions, cancellations, dispatch drafts.");
+    private static final ApiModule M07 = new ApiModule("m07-dispatch", "M07 Dispatch & returns",
+            "Dispatches, confirmation, reversal, cancellation, settings and two-step returns.");
+    private static final ApiModule M08 = new ApiModule("m08-receivables", "M08 Invoices & receivables",
+            "Invoices, dispatch links, statements, opening balances, credit notes and adjustments.");
+
+    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08);
+
+    /** Top-level package under {@code org.myorg.dispatchpay} → module. */
+    private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.of(
+            "iam", M01, "audit", M02, "godown", M03, "catalog", M03, "customer", M03,
+            "imports", M04, "stock", M05, "order", M06, "dispatch", M07, "receivable", M08);
+
+    /** Controllers that live outside their module's package. */
+    private static final Map<String, ApiModule> MODULE_BY_CONTROLLER = Map.of(
+            "org.myorg.dispatchpay.imports.InvoiceImportController", M08);
+
+    static {
+        // Resolved by argument resolvers from headers / query parameters, documented by operationCustomizer.
+        // Decimals travel as strings (JacksonConfig).
+        SpringDocUtils.getConfig()
+                .addRequestWrapperToIgnore(BusinessAccess.class, PageQuery.class)
+                .replaceWithSchema(BigDecimal.class, new StringSchema().format("decimal")
+                        .pattern("^-?\\d+(\\.\\d+)?$")
+                        .example("12.5")
+                        .description("Decimal as a plain-notation string; quantities and unit factors carry "
+                                + "up to 13 integer and 6 fractional digits"))
+                .replaceWithSchema(JsonNode.class, new ObjectSchema()
+                        .description("JSON object; see the operation description for its fields"));
+    }
+
+    @Bean
+    OpenAPI dispatchPayOpenApi() {
+        List<Tag> tags = new ArrayList<>();
+        for (ApiModule module : MODULES) {
+            tags.add(new Tag().name(module.title()).description(module.description()));
+        }
+        return new OpenAPI()
+                .info(new Info()
+                        .title("DispatchPay API")
+                        .version("v1")
+                        .description(CONVENTIONS))
+                .tags(tags)
+                .addSecurityItem(new SecurityRequirement().addList(BEARER))
+                .components(new Components()
+                        .addSecuritySchemes(BEARER, new SecurityScheme()
+                                .type(SecurityScheme.Type.HTTP)
+                                .scheme("bearer")
+                                .bearerFormat("JWT")
+                                .description("Access token from POST /v1/auth/otp/verify or /v1/auth/token/refresh"))
+                        .addSchemas(PROBLEM, problemSchema()));
+    }
+
+    @Bean
+    GroupedOpenApi allApis() {
+        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M08)")
+                .pathsToMatch("/v1/**").build();
+    }
+
+    @Bean
+    GroupedOpenApi m01Apis() {
+        return group(M01);
+    }
+
+    @Bean
+    GroupedOpenApi m02Apis() {
+        return group(M02);
+    }
+
+    @Bean
+    GroupedOpenApi m03Apis() {
+        return group(M03);
+    }
+
+    @Bean
+    GroupedOpenApi m04Apis() {
+        return group(M04);
+    }
+
+    @Bean
+    GroupedOpenApi m05Apis() {
+        return group(M05);
+    }
+
+    @Bean
+    GroupedOpenApi m06Apis() {
+        return group(M06);
+    }
+
+    @Bean
+    GroupedOpenApi m07Apis() {
+        return group(M07);
+    }
+
+    @Bean
+    GroupedOpenApi m08Apis() {
+        return group(M08);
+    }
+
+    /**
+     * Names each operation after its controller and method ({@code OrderController.create} →
+     * {@code orderCreate}), tags it with its module and documents the headers and query parameters
+     * of resolved arguments.
+     */
+    @Bean
+    GlobalOperationCustomizer operationCustomizer() {
+        return (operation, handlerMethod) -> {
+            operation.setOperationId(operationId(handlerMethod));
+            ApiModule module = moduleOf(handlerMethod.getBeanType());
+            if (module != null) {
+                operation.setTags(new ArrayList<>(List.of(module.title())));
+            }
+            if (hasParameter(handlerMethod, BusinessAccess.class)) {
+                operation.addParametersItem(new HeaderParameter()
+                        .name(BusinessAccess.HEADER)
+                        .required(true)
+                        .description("The selected business; the caller must be a member")
+                        .schema(new StringSchema().format("uuid")));
+            }
+            if (hasParameter(handlerMethod, PageQuery.class)) {
+                operation.addParametersItem(new QueryParameter()
+                        .name("page")
+                        .description("Zero-based page number")
+                        .schema(new IntegerSchema().minimum(BigDecimal.ZERO)._default(0)));
+                operation.addParametersItem(new QueryParameter()
+                        .name("size")
+                        .description("Page size, at most " + PageQuery.MAX_SIZE)
+                        .schema(new IntegerSchema().minimum(BigDecimal.ONE)
+                                .maximum(BigDecimal.valueOf(PageQuery.MAX_SIZE))
+                                ._default(PageQuery.DEFAULT_SIZE)));
+            }
+            return operation;
+        };
+    }
+
+    /** Marks the sign-in endpoints as anonymous and adds the shared problem response to every operation. */
+    @Bean
+    GlobalOpenApiCustomizer problemAndSecurityCustomizer() {
+        return openApi -> {
+            if (openApi.getPaths() == null) {
+                return;
+            }
+            openApi.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, operation) -> {
+                if (PUBLIC_PATHS.contains(path) && method == PathItem.HttpMethod.POST) {
+                    operation.setSecurity(List.of());
+                }
+                addProblemResponse(operation);
+            }));
+        };
+    }
+
+    private static GroupedOpenApi group(ApiModule module) {
+        return GroupedOpenApi.builder()
+                .group(module.group())
+                .displayName(module.title())
+                .addOpenApiMethodFilter((Method method) -> moduleOf(method.getDeclaringClass()) == module)
+                .build();
+    }
+
+    private static ApiModule moduleOf(Class<?> controller) {
+        ApiModule explicit = MODULE_BY_CONTROLLER.get(controller.getName());
+        if (explicit != null) {
+            return explicit;
+        }
+        String base = "org.myorg.dispatchpay.";
+        String name = controller.getPackageName();
+        if (!name.startsWith(base)) {
+            return null;
+        }
+        String top = name.substring(base.length()).split("\\.", 2)[0];
+        return MODULE_BY_PACKAGE.get(top);
+    }
+
+    private static String operationId(HandlerMethod handlerMethod) {
+        String controller = handlerMethod.getBeanType().getSimpleName().replaceFirst("Controller$", "");
+        String method = handlerMethod.getMethod().getName();
+        return Character.toLowerCase(controller.charAt(0)) + controller.substring(1)
+                + Character.toUpperCase(method.charAt(0)) + method.substring(1);
+    }
+
+    private static boolean hasParameter(HandlerMethod handlerMethod, Class<?> type) {
+        return Arrays.stream(handlerMethod.getMethodParameters())
+                .anyMatch(parameter -> type.equals(parameter.getParameterType()));
+    }
+
+    private static void addProblemResponse(Operation operation) {
+        if (operation.getResponses() == null || operation.getResponses().containsKey("default")) {
+            return;
+        }
+        operation.getResponses().addApiResponse("default", new ApiResponse()
+                .description("Error as RFC 9457 problem details; see the API description for status codes")
+                .content(new Content().addMediaType(PROBLEM_JSON,
+                        new MediaType().schema(new Schema<>().$ref("#/components/schemas/" + PROBLEM)))));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static Schema<?> problemSchema() {
+        Schema fieldError = new ObjectSchema()
+                .addProperty("field", new StringSchema())
+                .addProperty("message", new StringSchema());
+        return new ObjectSchema()
+                .description("RFC 9457 problem details with DispatchPay extensions")
+                .addProperty("type", new StringSchema().format("uri"))
+                .addProperty("title", new StringSchema())
+                .addProperty("status", new IntegerSchema())
+                .addProperty("detail", new StringSchema())
+                .addProperty("instance", new StringSchema().format("uri"))
+                .addProperty("code", new StringSchema().description("Stable machine-readable error code (ErrorCode)"))
+                .addProperty("correlationId", new StringSchema().description("Echo of " + CorrelationId.HEADER))
+                .addProperty("timestamp", new StringSchema().format("date-time"))
+                .addProperty("errors", new ArraySchema().items(fieldError)
+                        .description("Per-field validation failures (422 VALIDATION_FAILED only)"));
+    }
+
+    private static final String CONVENTIONS = """
+            Backend API of DispatchPay, modules M00–M08. Pick a module in the definition selector \
+            above, or **All modules**.
+
+            ## Conventions (M00)
+
+            - **Authentication**: `Authorization: Bearer <access token>` on every endpoint except \
+            `POST /v1/auth/otp/request`, `/v1/auth/otp/verify` and `/v1/auth/token/refresh`. Access \
+            tokens last 15 minutes; refresh with the refresh token. Revoked sessions get `401` immediately.
+            - **Tenant selection**: business-scoped endpoints require `X-Business-Id`. Missing → \
+            `422 BUSINESS_NOT_SELECTED`; a business you do not belong to → `404 NOT_FOUND`; suspended \
+            membership → `403 MEMBERSHIP_SUSPENDED`. Permissions are checked per request.
+            - **Idempotency**: mutating commands take an `Idempotency-Key` header. The same key with the \
+            same body replays the stored response with `Idempotency-Replayed: true`; a different body → \
+            `409 IDEMPOTENCY_KEY_REUSED`. Failed commands are not stored.
+            - **Errors**: `application/problem+json` (RFC 9457) with `code`, `correlationId`, `timestamp` \
+            and, for validation, `errors[]`. `401` unauthenticated, `403` access denied, `404` not found \
+            (also for other tenants' resources), `409` conflicts and stale `version`, `410` gone, \
+            `422` validation, `429` rate limited (with `Retry-After`).
+            - **Correlation**: send `X-Correlation-Id` (8–64 chars of `[A-Za-z0-9._-]`) or one is \
+            generated; it is echoed on every response and error body.
+            - **Pagination**: offset lists take `page` (zero-based) and `size` (default 20, max 100); \
+            cursor lists take `cursor` and `size` and return `nextCursor`.
+            - **Concurrency**: updates carry the resource `version`; a stale one → `409`.
+            - **Time and money**: instants are UTC ISO-8601; dates are ISO `yyyy-MM-dd`; money is \
+            integer paise (a JSON number); quantities, unit factors and percentages are decimal \
+            strings such as `"12.5"` (up to 13 integer and 6 fractional digits, never exponent \
+            notation), so clients keep full precision. Requests may send them as strings or numbers.
+            - **Status codes**: creating commands return `201`, other commands `200`, even where this \
+            document lists only `200`.
+            """;
+}

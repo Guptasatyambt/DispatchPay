@@ -58,11 +58,13 @@ public class GodownController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
+    /** Lists the godowns of the business; open to every member. */
     @GetMapping
     PageResponse<GodownView> list(BusinessAccess access, PageQuery page) {
         return godownService.list(access, page);
     }
 
+    /** Creates a godown; requires {@code GODOWN_MANAGE}. Returns {@code 201}; a duplicate name is {@code 409}. */
     @PostMapping
     ResponseEntity<GodownView> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -76,6 +78,7 @@ public class GodownController {
                 .toResponse(HttpStatus.CREATED);
     }
 
+    /** Renames a godown; requires {@code GODOWN_MANAGE} and the current {@code version} (stale → {@code 409}). */
     @PatchMapping("/{id}")
     ResponseEntity<GodownView> update(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

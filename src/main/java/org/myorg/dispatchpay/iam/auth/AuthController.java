@@ -37,6 +37,11 @@ public class AuthController {
         this.sessionService = sessionService;
     }
 
+    /**
+     * Sends a sign-in code by SMS to the mobile number.
+     * Answers {@code 202} with the same message whether or not a code was sent; rate limited per number,
+     * device and IP ({@code 429} with {@code Retry-After}).
+     */
     @PostMapping("/otp/request")
     ResponseEntity<OtpRequestAccepted> requestOtp(@Valid @RequestBody OtpRequest body, HttpServletRequest request) {
         OtpService.OtpIssued issued = otpService.request(MobileNumber.parse(body.mobile()), body.deviceId(),
@@ -46,6 +51,10 @@ public class AuthController {
                         issued.resendAfter().toSeconds()));
     }
 
+    /**
+     * Verifies the sign-in code and opens a session, creating the user on first sign-in.
+     * Returns an access token and a refresh token; responses are never cached.
+     */
     @PostMapping("/otp/verify")
     ResponseEntity<TokenResponse> verifyOtp(@Valid @RequestBody OtpVerifyRequest body, HttpServletRequest request) {
         var tokens = authService.verifyOtp(MobileNumber.parse(body.mobile()), body.code(), body.deviceId(),
@@ -53,6 +62,10 @@ public class AuthController {
         return noStore(TokenResponse.from(tokens));
     }
 
+    /**
+     * Exchanges a refresh token for a new access token and refresh token.
+     * The refresh token rotates: the one sent can no longer be used. Responses are never cached.
+     */
     @PostMapping("/token/refresh")
     ResponseEntity<TokenResponse> refresh(@Valid @RequestBody RefreshRequest body, HttpServletRequest request) {
         var tokens = sessionService.refresh(body.refreshToken(), request.getRemoteAddr());

@@ -114,3 +114,16 @@ dispatchpay:
   stock:
     # Compares every balance with its movements; variances are recorded, logged and counted, never fixed.
     reconciliation-interval: 1h
+
+# OpenAPI docs (/v3/api-docs, /swagger-ui.html). Off unless API_DOCS_ENABLED=true; the dev profile turns them on.
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:false}
+    tags-sorter: alpha
+    persist-authorization: true
+  # Error responses are described once as the shared Problem schema, not per exception handler.
+  override-with-generic-response: false
+  default-produces-media-type: application/json
+  default-consumes-media-type: application/json

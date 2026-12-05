@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditSource;
@@ -68,6 +69,7 @@ public class ProductService {
             List<String> matchedAliases) {
     }
 
+    @Schema(name = "ProductAliasView")
     public record AliasView(UUID id, String alias, UUID approvedByMembershipId, Instant approvedAt) {
     }
 

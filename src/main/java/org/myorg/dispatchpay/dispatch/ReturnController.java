@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -41,6 +42,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReturnController {
 
     /** @param quantity in the dispatch line's unit */
+    @Schema(name = "ReturnLineRequest")
     public record LineRequest(UUID dispatchLineId, BigDecimal quantity) {
     }
 
@@ -81,7 +83,11 @@ public class ReturnController {
         this.idempotentExecutor = idempotentExecutor;
     }
 
-    /** @param status one or more {@link ReturnStatus}, comma-separated or repeated */
+    /**
+     * Lists returns, newest first, with cursor pagination.
+     *
+     * @param status one or more {@link ReturnStatus}, comma-separated or repeated
+     */
     @GetMapping
     CursorPage<ReturnSummary> list(
             @RequestParam(required = false) List<String> status,
@@ -101,11 +107,16 @@ public class ReturnController {
         return returnService.list(access, query, cursor, size);
     }
 
+    /** Returns a return with its lines and inspection results. */
     @GetMapping("/{id}")
     ReturnView get(BusinessAccess access, @PathVariable String id) {
         return returnService.get(access, parse(id));
     }
 
+    /**
+     * Records goods received back against a confirmed dispatch ({@code 201}). Each quantity must be
+     * within what its line has not had reversed or returned; no stock moves until inspection.
+     */
     @PostMapping
     ResponseEntity<ReturnView> record(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
@@ -122,6 +133,10 @@ public class ReturnController {
                 .toResponse(HttpStatus.CREATED);
     }
 
+    /**
+     * Inspects a received return at its current {@code version}: per line, how much is restocked and
+     * why the rest is written off. Restocked quantities post RETURN movements into the dispatch's godown.
+     */
     @PostMapping("/{id}/inspect")
     ResponseEntity<ReturnView> inspect(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,

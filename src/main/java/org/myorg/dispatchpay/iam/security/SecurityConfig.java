@@ -11,7 +11,7 @@ import org.springframework.security.web.SecurityFilterChain;
 
 /**
  * Stateless bearer-token API. Everything requires authentication except the sign-in endpoints
- * and health probes; finer-grained, tenant-aware authorization happens in the application layer.
+ * health probes and API docs; finer-grained, tenant-aware authorization happens in the application layer.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
@@ -30,6 +30,9 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/token/refresh").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
+                        // API docs; served only where springdoc.api-docs.enabled is true.
+                        .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")
+                        .permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(Customizer.withDefaults())

@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditWriter;
@@ -125,6 +126,7 @@ public class OrderService {
 
     // --- views ------------------------------------------------------------------------------------
 
+    @Schema(name = "OrderCustomerRef")
     public record CustomerRef(UUID id, String name) {
     }
 
@@ -161,6 +163,7 @@ public class OrderService {
             Long total) {
     }
 
+    @Schema(name = "OrderChargeView")
     public record ChargeView(String label, long amount) {
     }
 
@@ -171,11 +174,13 @@ public class OrderService {
     public record CancellationLineView(UUID orderLineId, BigDecimal quantity, String unit, BigDecimal baseQuantity) {
     }
 
+    @Schema(name = "OrderCancellationView")
     public record CancellationView(UUID id, CancellationReason reason, String note, UUID cancelledByMembershipId,
             Instant cancelledAt, List<CancellationLineView> lines) {
     }
 
     /** @param number assigned when the dispatch is confirmed */
+    @Schema(name = "OrderDispatchRef")
     public record DispatchRef(UUID id, String number, String status, Instant createdAt) {
     }
 

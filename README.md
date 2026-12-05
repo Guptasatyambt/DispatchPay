@@ -12,6 +12,10 @@ docker compose up -d          # PostgreSQL 17 + MinIO (S3-compatible object stor
 
 Probes: `GET /actuator/health/liveness`, `GET /actuator/health/readiness` (readiness includes the database and the storage bucket). The `dev` profile creates the bucket (`dispatchpay-dev`) when it is missing; the MinIO console is at http://localhost:9001.
 
+## API docs (springdoc)
+
+With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. Pick a module (M01–M08, or **All modules**) in the definition selector. To call business-scoped endpoints, click **Authorize** and paste an access token, then fill in `X-Business-Id`. The raw OpenAPI JSON is served at `/v3/api-docs/{group}` (`all`, `m01-iam`, `m02-audit`, `m03-masters`, `m04-imports`, `m05-stock`, `m06-orders`, `m07-dispatch`, `m08-receivables`). M00's conventions are in the API description. Other profiles serve docs only with `API_DOCS_ENABLED=true`. `OpenApiDocsIT` also writes each group to `build/openapi/<group>.json`.
+
 ## Tests
 
 ```sh
