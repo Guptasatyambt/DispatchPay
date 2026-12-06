@@ -29,15 +29,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private static final String GENERIC_OTP_MESSAGE = "If the number can receive SMS, a code has been sent";
-
-    private final OtpService otpService;
+//
+//    private final OtpService otpService;
     private final AuthService authService;
     private final SessionService sessionService;
     private final AuthProperties properties;
 
     public AuthController(OtpService otpService, AuthService authService, SessionService sessionService,
             AuthProperties properties) {
-        this.otpService = otpService;
+//        this.otpService = otpService;
         this.authService = authService;
         this.sessionService = sessionService;
         this.properties = properties;
