@@ -104,11 +104,11 @@ dispatchpay:
   # Private S3-compatible object storage. Objects are never public: clients only get short-lived
   # pre-signed URLs for one object.
   storage:
-    endpoint: ${STORAGE_ENDPOINT}
+    endpoint: ${STORAGE_ENDPOINT:https://s3.ap-south-1.amazonaws.com}
     # Host the pre-signed URLs point at, when clients reach storage differently from the server.
-    public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:}
+    public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:https://s3.ap-south-1.amazonaws.com}
     region: ${STORAGE_REGION:us-east-1}
-    bucket: ${STORAGE_BUCKET}
+    bucket: ${STORAGE_BUCKET:dispatchpay}
     access-key: ${STORAGE_ACCESS_KEY}
     secret-key: ${STORAGE_SECRET_KEY}
     path-style-access: true
