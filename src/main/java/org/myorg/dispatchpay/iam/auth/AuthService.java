@@ -10,6 +10,7 @@ import org.myorg.dispatchpay.iam.user.UserAccountRepository;
 import org.myorg.dispatchpay.platform.error.ApiException;
 import org.myorg.dispatchpay.platform.error.ErrorCode;
 import org.myorg.dispatchpay.platform.ratelimit.RateLimiter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,7 +27,7 @@ public class AuthService {
     private record VerifyOutcome(SessionTokens tokens, Rejection rejection) {
     }
 
-    private final OtpService otpService;
+    private final ObjectProvider<OtpService> otpServiceProvider;
     private final FirebaseTokenVerifier firebaseTokenVerifier;
     private final SessionService sessionService;
     private final UserAccountRepository users;
@@ -34,10 +35,10 @@ public class AuthService {
     private final AuthProperties properties;
     private final TransactionTemplate transactionTemplate;
 
-    public AuthService(OtpService otpService, FirebaseTokenVerifier firebaseTokenVerifier,
+    public AuthService(ObjectProvider<OtpService> otpServiceProvider, FirebaseTokenVerifier firebaseTokenVerifier,
             SessionService sessionService, UserAccountRepository users, RateLimiter rateLimiter,
             AuthProperties properties, PlatformTransactionManager transactionManager) {
-        this.otpService = otpService;
+        this.otpServiceProvider = otpServiceProvider;
         this.firebaseTokenVerifier = firebaseTokenVerifier;
         this.sessionService = sessionService;
         this.users = users;
@@ -55,7 +56,7 @@ public class AuthService {
         rateLimiter.consume("otp-verify:ip", clientIp, properties.otp().limits().verifyPerIp());
 
         VerifyOutcome outcome = transactionTemplate.execute(status -> {
-            if (!otpService.verify(mobile, code)) {
+            if (!verify(mobile, code)) {
                 return new VerifyOutcome(null, Rejection.INVALID_OTP);
             }
             UserAccount user = users.findOrCreateByMobile(mobile.e164());
@@ -72,6 +73,17 @@ public class AuthService {
      * (it may fetch Google's keys) and the mobile comes only from its {@code phone_number} claim.
      * The account records the token's Firebase uid.
      */
+    public Boolean verify(MobileNumber mobile, String code){
+        OtpService otpService = otpServiceProvider.getIfAvailable();
+
+        if (otpService == null) {
+            throw new IllegalStateException(
+                    "Backend OTP authentication is disabled"
+            );
+        }
+
+        return otpService.verify(mobile, code);
+    }
     public SessionTokens signInWithFirebase(String idToken, String deviceId, String deviceName, String clientIp) {
         rateLimiter.consume("firebase-sign-in:ip", clientIp, properties.firebase().signInPerIp());
         FirebaseIdentity identity = firebaseTokenVerifier.verify(idToken);
