@@ -48,25 +48,25 @@ public class AuthController {
      * Answers {@code 202} with the same message whether or not a code was sent; rate limited per number,
      * device and IP ({@code 429} with {@code Retry-After}).
      */
-    @PostMapping("/otp/request")
-    ResponseEntity<OtpRequestAccepted> requestOtp(@Valid @RequestBody OtpRequest body, HttpServletRequest request) {
-        OtpService.OtpIssued issued = otpService.request(MobileNumber.parse(body.mobile()), body.deviceId(),
-                request.getRemoteAddr());
-        return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new OtpRequestAccepted(GENERIC_OTP_MESSAGE, issued.validity().toSeconds(),
-                        issued.resendAfter().toSeconds()));
-    }
+//    @PostMapping("/otp/request")
+//    ResponseEntity<OtpRequestAccepted> requestOtp(@Valid @RequestBody OtpRequest body, HttpServletRequest request) {
+//        OtpService.OtpIssued issued = otpService.request(MobileNumber.parse(body.mobile()), body.deviceId(),
+//                request.getRemoteAddr());
+//        return ResponseEntity.status(HttpStatus.ACCEPTED)
+//                .body(new OtpRequestAccepted(GENERIC_OTP_MESSAGE, issued.validity().toSeconds(),
+//                        issued.resendAfter().toSeconds()));
+//    }
 
     /**
      * Verifies the sign-in code and opens a session, creating the user on first sign-in.
      * Returns an access token and a refresh token; responses are never cached.
      */
-    @PostMapping("/otp/verify")
-    ResponseEntity<TokenResponse> verifyOtp(@Valid @RequestBody OtpVerifyRequest body, HttpServletRequest request) {
-        var tokens = authService.verifyOtp(MobileNumber.parse(body.mobile()), body.code(), body.deviceId(),
-                body.deviceName(), request.getRemoteAddr());
-        return noStore(TokenResponse.from(tokens));
-    }
+//    @PostMapping("/otp/verify")
+//    ResponseEntity<TokenResponse> verifyOtp(@Valid @RequestBody OtpVerifyRequest body, HttpServletRequest request) {
+//        var tokens = authService.verifyOtp(MobileNumber.parse(body.mobile()), body.code(), body.deviceId(),
+//                body.deviceName(), request.getRemoteAddr());
+//        return noStore(TokenResponse.from(tokens));
+//    }
 
     /**
      * Exchanges a Firebase ID token from phone sign-in on the device for a session, creating the

@@ -67,6 +67,7 @@ dispatchpay:
       max-lifetime: 90d
       refresh-per-ip: { limit: 60, window: 1h }
     otp:
+      enabled: false
       length: 6
       ttl: 5m
       max-attempts: 5

@@ -21,6 +21,7 @@ import org.myorg.dispatchpay.platform.error.RateLimitExceededException;
 import org.myorg.dispatchpay.platform.ratelimit.RateLimiter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * work done are identical for registered and unknown numbers (no user enumeration).
  */
 @Service
+@ConditionalOnProperty(
+        prefix = "app.auth.otp",
+        name = "enabled",
+        havingValue = "true"
+)
 public class OtpService {
 
     private static final Logger log = LoggerFactory.getLogger(OtpService.class);

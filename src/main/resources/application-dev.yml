@@ -22,3 +22,7 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+app:
+  auth:
+    otp:
+      enabled: true
