@@ -49,7 +49,7 @@ class AuditIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender, invitationSender);
+        iam = new IamClient(mockMvc, otpSender);
         owner = iam.signIn(OWNER_MOBILE);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         ownerMembership = jdbc.sql("SELECT owner_membership_id FROM business WHERE id = :id")
@@ -173,7 +173,7 @@ class AuditIT extends IntegrationTest {
     void inviteAndAcceptAreAuditedWithoutTheTokenOrFullMobile() throws Exception {
         JsonNode worker = iam.signIn(WORKER_MOBILE);
         iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
-        String token = invitationSender.lastToken(WORKER_MOBILE);
+        String token = iam.lastToken(WORKER_MOBILE);
 
         String history = history(owner, "?resourceType=invitation").toString();
         assertThat(history).contains("iam.invitation.create", "iam.invitation.accept", "+91******0001")

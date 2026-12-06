@@ -88,6 +88,10 @@ dispatchpay:
       sign-in-per-ip: { limit: 60, window: 1h }
   invitation:
     ttl: 7d
+    # Invite links are <link-base-url>/<token>; the owner shares them, the invitee pastes them in the app.
+    link-base-url: ${INVITATION_LINK_BASE_URL}
+    # HMAC key deriving each invitation token from its id. Rotating it invalidates every open invite link.
+    token-secret: ${INVITATION_TOKEN_SECRET}
   idempotency:
     retention: 24h
     cleanup-interval: 1h

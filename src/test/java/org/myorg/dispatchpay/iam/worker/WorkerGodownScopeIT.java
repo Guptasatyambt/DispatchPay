@@ -38,7 +38,7 @@ class WorkerGodownScopeIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender, invitationSender);
+        iam = new IamClient(mockMvc, otpSender);
         owner = iam.signIn(OWNER_MOBILE);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         worker = iam.signIn(WORKER_MOBILE);

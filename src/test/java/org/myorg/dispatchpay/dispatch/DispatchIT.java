@@ -53,7 +53,7 @@ class DispatchIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender, invitationSender);
+        iam = new IamClient(mockMvc, otpSender);
         owner = iam.signIn(OWNER_MOBILE);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         main = create("/v1/godowns", "{\"name\":\"Main Godown\"}");

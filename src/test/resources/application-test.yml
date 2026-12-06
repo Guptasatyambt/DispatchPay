@@ -4,6 +4,9 @@ dispatchpay:
   outbox:
     max-attempts: 3
     initial-backoff: 1m
+  invitation:
+    link-base-url: https://dispatchpay.test/invite
+    token-secret: test-only-invitation-secret-0123456789abcdef
   auth:
     jwt:
       secret: test-only-jwt-secret-0123456789abcdef

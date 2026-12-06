@@ -59,7 +59,7 @@ class StockIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender, invitationSender);
+        iam = new IamClient(mockMvc, otpSender);
         owner = iam.signIn(OWNER_MOBILE);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         ownerMembership = jdbc.sql("SELECT owner_membership_id FROM business WHERE id = :id")

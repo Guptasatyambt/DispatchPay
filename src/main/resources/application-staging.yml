@@ -1,6 +1,6 @@
 # Staging: every connection value and secret must be injected by the environment
 # (DB_URL, DB_USERNAME, DB_PASSWORD, STORAGE_ENDPOINT, STORAGE_BUCKET, STORAGE_ACCESS_KEY,
-# STORAGE_SECRET_KEY). There are deliberately no defaults here.
+# STORAGE_SECRET_KEY, INVITATION_TOKEN_SECRET, INVITATION_LINK_BASE_URL). There are deliberately no defaults here.
 management:
   server:
     # Keep probes off the public port; expose this port only to the orchestrator.

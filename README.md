@@ -27,7 +27,7 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 | Profile   | Purpose                                   | Configuration source                         |
 |-----------|-------------------------------------------|----------------------------------------------|
 | `dev`     | Local development (default)               | `.env` (git-ignored) + `application-dev.yml` |
-| `staging` | Shared environment                        | Environment variables only: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_PEPPER`, `FIREBASE_PROJECT_ID`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (optional `AUTH_DEFAULT_SIGN_IN_METHOD`, `STORAGE_REGION`, `STORAGE_PUBLIC_ENDPOINT`); probes on `MANAGEMENT_PORT` (8081). The bucket must already exist |
+| `staging` | Shared environment                        | Environment variables only: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_PEPPER`, `INVITATION_TOKEN_SECRET`, `INVITATION_LINK_BASE_URL`, `FIREBASE_PROJECT_ID`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (optional `AUTH_DEFAULT_SIGN_IN_METHOD`, `STORAGE_REGION`, `STORAGE_PUBLIC_ENDPOINT`); probes on `MANAGEMENT_PORT` (8081). The bucket must already exist |
 | `test`    | Automated tests                           | Testcontainers (PostgreSQL, MinIO)           |
 
 ## Authentication (M01.S01–S03)
@@ -77,10 +77,11 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/iam/invitations` `{mobile}` + `X-Business-Id` + `Idempotency-Key` | Owner only. Invites a mobile; returns `201` with the invitation `id`, normalized `mobile`, `status: PENDING`, `expiresAt`. The token is **not** in the response |
-| `POST /v1/iam/invitations/accept` `{token}` + `Idempotency-Key` | The signed-in user whose mobile was invited joins as an `ACTIVE` worker with no permissions; returns `201` with `membershipId`, `businessId`, `businessName`, `role: WORKER` |
+| `POST /v1/iam/invitations` `{mobile}` + `X-Business-Id` + `Idempotency-Key` | Owner only. Invites a mobile; returns `201` with the invitation `id`, normalized `mobile`, `status: PENDING`, `expiresAt` and `inviteLink`, which the owner copies and sends to the invitee themselves |
+| `POST /v1/iam/invitations/accept` `{token}` + `Idempotency-Key` | `token` is the pasted invite link or just its token. The signed-in user whose mobile was invited joins as an `ACTIVE` worker with no permissions; returns `201` with `membershipId`, `businessId`, `businessName`, `role: WORKER` |
 
-- Token: 256-bit, URL-safe, stored only as SHA-256, never returned by the API or kept in the idempotency record. It reaches the invitee through `InvitationSender` (SMS adapter, called after commit; the `dev` profile logs it; other profiles fail to start without one). Delivery failures are logged; the owner resends by inviting again.
+- Link: `<INVITATION_LINK_BASE_URL>/<token>`. No SMS is sent. The token is 256-bit, URL-safe and derived as HMAC-SHA256 of the invitation id with `INVITATION_TOKEN_SECRET`; the database keeps only its SHA-256 and the idempotency record stores the response without the link, so a replay rebuilds the same link. Rotating the secret invalidates every open link.
+- The invitation stays bound to the invited mobile: a forwarded link is useless to anyone signed in with another number.
 - Validity: `dispatchpay.invitation.ttl` (7 days).
 - Re-inviting a mobile supersedes its pending invitation, so only the newest token works (one pending invitation per business and mobile, enforced by a partial unique index). Invitations for one business serialize on the business row, which also re-checks ownership.
 - Invite errors: worker → `403 ACCESS_DENIED`; mobile already a member (including the owner) → `409 ALREADY_MEMBER`.

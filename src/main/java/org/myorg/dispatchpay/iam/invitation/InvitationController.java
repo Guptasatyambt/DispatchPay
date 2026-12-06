@@ -1,5 +1,6 @@
 package org.myorg.dispatchpay.iam.invitation;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -23,9 +24,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The owner invites a worker by mobile; the invitee signs in with that mobile and accepts with the
- * token they received. Both require an {@code Idempotency-Key}. The token is never returned by the
- * API: it reaches only the invited mobile.
+ * The owner invites a worker by mobile and gets an invite link to copy and send themselves; the
+ * invitee signs in with that mobile and pastes the link (or its token) to accept. Both require an
+ * {@code Idempotency-Key}. The link is never stored: the idempotency record holds the invitation
+ * without it, and a replay rebuilds it.
  */
 @RestController
 @RequestMapping("/v1/iam/invitations")
@@ -34,7 +36,25 @@ public class InvitationController {
     public record CreateInvitationRequest(@NotBlank @Size(max = 32) String mobile) {
     }
 
-    public record AcceptInvitationRequest(@NotBlank @Size(max = 128) String token) {
+    /** {@code token} is the pasted invite link or just its token. */
+    public record AcceptInvitationRequest(@NotBlank @Size(max = 512) String token) {
+    }
+
+    public record InvitationLinkResponse(
+            UUID id,
+            UUID businessId,
+            String businessName,
+            String mobile,
+            String status,
+            Instant createdAt,
+            Instant expiresAt,
+            String inviteLink) {
+
+        static InvitationLinkResponse of(InvitationCreated invitation, String inviteLink) {
+            return new InvitationLinkResponse(invitation.id(), invitation.businessId(), invitation.businessName(),
+                    invitation.mobile(), invitation.status(), invitation.createdAt(), invitation.expiresAt(),
+                    inviteLink);
+        }
     }
 
     /** Idempotency payloads: the business is part of the content, and only a hash of the token is kept. */
@@ -53,30 +73,29 @@ public class InvitationController {
     }
 
     /**
-     * Invites a mobile number to join the business as a worker and sends the invitation by SMS.
-     * Owner only; a newer invitation supersedes an open one for the same number. Takes an
-     * {@code Idempotency-Key}; answers {@code 201}, and a replay does not send the SMS again.
+     * Invites a mobile number to join the business as a worker and returns the invite link for the
+     * owner to share. Owner only; a newer invitation supersedes an open one for the same number.
+     * Takes an {@code Idempotency-Key}; answers {@code 201}, and a replay returns the same link.
      */
     @PostMapping
-    ResponseEntity<InvitationCreated> create(
+    ResponseEntity<InvitationLinkResponse> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody CreateInvitationRequest body,
             BusinessAccess access) {
         access.requireOwner();
         MobileNumber mobile = MobileNumber.parse(body.mobile());
-        String token = invitationService.newToken();
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "iam.invitations.create",
                 idempotencyKey, new CreatePayload(access.businessId(), mobile.e164()));
         IdempotentResult<InvitationCreated> result = idempotentExecutor.execute(request, InvitationCreated.class,
-                () -> invitationService.create(access, mobile, token));
-        if (!result.replayed()) {
-            invitationService.deliver(result.body(), token);
-        }
-        return result.toResponse(HttpStatus.CREATED);
+                () -> invitationService.create(access, mobile));
+        InvitationCreated invitation = result.body();
+        return new IdempotentResult<>(
+                InvitationLinkResponse.of(invitation, invitationService.linkFor(invitation.id())), result.replayed())
+                .toResponse(HttpStatus.CREATED);
     }
 
     /**
-     * Accepts an invitation with its token, making the caller a worker of the business.
+     * Accepts an invitation with its pasted link or token, making the caller a worker of the business.
      * Answers {@code 201}; used, superseded and expired invitations are rejected. Takes an {@code Idempotency-Key}.
      */
     @PostMapping("/accept")
@@ -85,7 +104,7 @@ public class InvitationController {
             @Valid @RequestBody AcceptInvitationRequest body,
             @AuthenticationPrincipal Jwt jwt) {
         UUID userId = UUID.fromString(jwt.getSubject());
-        String token = body.token().strip();
+        String token = InvitationService.extractToken(body.token());
         IdempotentRequest request = new IdempotentRequest("user:" + userId, "iam.invitations.accept",
                 idempotencyKey, new AcceptPayload(InvitationService.sha256(token)));
         return idempotentExecutor

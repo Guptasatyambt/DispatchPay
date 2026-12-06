@@ -42,7 +42,7 @@ class InvitationIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender, invitationSender);
+        iam = new IamClient(mockMvc, otpSender);
         owner = iam.signIn(OWNER_MOBILE);
         businessId = iam.createBusiness(owner, "Sharma Traders");
     }
@@ -50,7 +50,7 @@ class InvitationIT extends IntegrationTest {
     // --- M01.S06 invite -----------------------------------------------------------------------
 
     @Test
-    void ownerInvitesAMobileAndOnlyTheInviteeReceivesTheToken() throws Exception {
+    void ownerInvitesAMobileAndGetsALinkWhoseTokenIsNeverStored() throws Exception {
         JsonNode created = iam.read(iam.invite(owner, businessId, "98765 12345", newKey())
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.businessId").value(businessId.toString()))
@@ -61,8 +61,9 @@ class InvitationIT extends IntegrationTest {
 
         Instant createdAt = Instant.parse(created.get("createdAt").asString());
         assertThat(Instant.parse(created.get("expiresAt").asString())).isEqualTo(createdAt.plus(Duration.ofDays(7)));
-        String token = invitationSender.lastToken("+919876512345");
+        String token = iam.lastToken("+919876512345");
         assertThat(token).hasSizeGreaterThanOrEqualTo(43);
+        assertThat(created.get("inviteLink").asString()).isEqualTo("https://dispatchpay.test/invite/" + token);
         String stored = jdbc.sql("SELECT token_hash FROM worker_invitation").query(String.class).single();
         assertThat(stored).isEqualTo(InvitationService.sha256(token)).doesNotContain(token);
         assertThat(jdbc.sql("""
@@ -81,7 +82,7 @@ class InvitationIT extends IntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         assertThat(count("worker_invitation")).isEqualTo(1);
-        assertThat(invitationSender.lastToken(OTHER_MOBILE)).isNull();
+        assertThat(iam.lastToken(OTHER_MOBILE)).isNull();
     }
 
     @Test
@@ -96,9 +97,9 @@ class InvitationIT extends IntegrationTest {
     @Test
     void reinvitingSupersedesThePendingInvitation() throws Exception {
         iam.invite(owner, businessId, WORKER_MOBILE, newKey()).andExpect(status().isCreated());
-        String first = invitationSender.lastToken(WORKER_MOBILE);
+        String first = iam.lastToken(WORKER_MOBILE);
         iam.invite(owner, businessId, WORKER_MOBILE, newKey()).andExpect(status().isCreated());
-        String second = invitationSender.lastToken(WORKER_MOBILE);
+        String second = iam.lastToken(WORKER_MOBILE);
         assertThat(second).isNotEqualTo(first);
         assertThat(pending()).isEqualTo(1);
 
@@ -110,7 +111,7 @@ class InvitationIT extends IntegrationTest {
     }
 
     @Test
-    void retryWithTheSameKeyReplaysWithoutSendingAgain() throws Exception {
+    void retryWithTheSameKeyReplaysTheSameLink() throws Exception {
         String key = newKey();
         JsonNode first = iam.read(iam.invite(owner, businessId, WORKER_MOBILE, key).andExpect(status().isCreated()));
         JsonNode second = iam.read(iam.invite(owner, businessId, WORKER_MOBILE, key)
@@ -118,8 +119,11 @@ class InvitationIT extends IntegrationTest {
                 .andExpect(header().string("Idempotency-Replayed", "true")));
 
         assertThat(second.get("id")).isEqualTo(first.get("id"));
-        assertThat(invitationSender.sends()).isEqualTo(1);
+        assertThat(second.get("inviteLink")).isEqualTo(first.get("inviteLink"));
         assertThat(count("worker_invitation")).isEqualTo(1);
+
+        iam.accept(iam.signIn(WORKER_MOBILE), second.get("inviteLink").asString(), newKey())
+                .andExpect(status().isCreated());
     }
 
     @Test
@@ -161,19 +165,6 @@ class InvitationIT extends IntegrationTest {
     }
 
     @Test
-    void deliveryFailureStillRecordsTheInvitation() throws Exception {
-        invitationSender.failing(true);
-
-        iam.invite(owner, businessId, WORKER_MOBILE, newKey()).andExpect(status().isCreated());
-        assertThat(pending()).isEqualTo(1);
-
-        // The owner resends by inviting again.
-        invitationSender.failing(false);
-        iam.invite(owner, businessId, WORKER_MOBILE, newKey()).andExpect(status().isCreated());
-        assertThat(invitationSender.lastToken(WORKER_MOBILE)).isNotNull();
-    }
-
-    @Test
     void concurrentInvitesForOneMobileLeaveOnePendingInvitation() throws Exception {
         List<ResultActions> results = concurrently(6, () -> iam.invite(owner, businessId, WORKER_MOBILE, newKey()));
 
@@ -191,7 +182,7 @@ class InvitationIT extends IntegrationTest {
         iam.invite(owner, businessId, WORKER_MOBILE, newKey());
         JsonNode worker = iam.signIn(WORKER_MOBILE);
 
-        JsonNode accepted = iam.read(iam.accept(worker, invitationSender.lastToken(WORKER_MOBILE), newKey())
+        JsonNode accepted = iam.read(iam.accept(worker, iam.lastToken(WORKER_MOBILE), newKey())
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.businessId").value(businessId.toString()))
                 .andExpect(jsonPath("$.businessName").value("Sharma Traders"))
@@ -208,9 +199,22 @@ class InvitationIT extends IntegrationTest {
     }
 
     @Test
+    void acceptsThePastedLinkOrJustItsToken() throws Exception {
+        iam.invite(owner, businessId, WORKER_MOBILE, newKey());
+        String link = iam.lastLink(WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_MOBILE);
+
+        // Pasted with surrounding whitespace and a trailing slash; the same invitation via its bare token is then used.
+        iam.accept(worker, "  " + link + "/ ", newKey()).andExpect(status().isCreated());
+        iam.accept(worker, iam.lastToken(WORKER_MOBILE), newKey())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVITATION_ALREADY_USED"));
+    }
+
+    @Test
     void anotherMobileIdentityCannotAccept() throws Exception {
         iam.invite(owner, businessId, WORKER_MOBILE, newKey());
-        String token = invitationSender.lastToken(WORKER_MOBILE);
+        String token = iam.lastToken(WORKER_MOBILE);
         JsonNode other = iam.signIn(OTHER_MOBILE);
 
         iam.accept(other, token, newKey())
@@ -226,7 +230,7 @@ class InvitationIT extends IntegrationTest {
     @Test
     void anAcceptedInvitationCannotBeReplayed() throws Exception {
         iam.invite(owner, businessId, WORKER_MOBILE, newKey());
-        String token = invitationSender.lastToken(WORKER_MOBILE);
+        String token = iam.lastToken(WORKER_MOBILE);
         JsonNode worker = iam.signIn(WORKER_MOBILE);
         String key = newKey();
         JsonNode first = iam.read(iam.accept(worker, token, key).andExpect(status().isCreated()));
@@ -248,7 +252,7 @@ class InvitationIT extends IntegrationTest {
         iam.invite(owner, businessId, WORKER_MOBILE, newKey());
         jdbc.sql("UPDATE worker_invitation SET expires_at = now() - interval '1 second'").update();
 
-        iam.accept(iam.signIn(WORKER_MOBILE), invitationSender.lastToken(WORKER_MOBILE), newKey())
+        iam.accept(iam.signIn(WORKER_MOBILE), iam.lastToken(WORKER_MOBILE), newKey())
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"));
         assertThat(count("business_membership")).isEqualTo(1);
@@ -267,7 +271,7 @@ class InvitationIT extends IntegrationTest {
     @Test
     void concurrentAcceptancesCreateOneMembership() throws Exception {
         iam.invite(owner, businessId, WORKER_MOBILE, newKey());
-        String token = invitationSender.lastToken(WORKER_MOBILE);
+        String token = iam.lastToken(WORKER_MOBILE);
         JsonNode worker = iam.signIn(WORKER_MOBILE);
 
         List<ResultActions> results = concurrently(6, () -> iam.accept(worker, token, newKey()));

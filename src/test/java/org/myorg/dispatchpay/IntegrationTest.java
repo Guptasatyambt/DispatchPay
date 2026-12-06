@@ -1,7 +1,6 @@
 package org.myorg.dispatchpay;
 
 import org.junit.jupiter.api.BeforeEach;
-import org.myorg.dispatchpay.support.CapturingInvitationSender;
 import org.myorg.dispatchpay.support.CapturingOtpSender;
 import org.myorg.dispatchpay.support.FakeFirebaseTokenVerifier;
 import org.myorg.dispatchpay.support.RecordingEventHandler;
@@ -39,9 +38,6 @@ public abstract class IntegrationTest {
     @Autowired
     protected FakeFirebaseTokenVerifier firebaseTokens;
 
-    @Autowired
-    protected CapturingInvitationSender invitationSender;
-
     @BeforeEach
     void resetState() {
         jdbc.sql("""
@@ -61,7 +57,6 @@ public abstract class IntegrationTest {
         widgetService.reset();
         otpSender.reset();
         firebaseTokens.reset();
-        invitationSender.reset();
     }
 
     protected long count(String table) {
