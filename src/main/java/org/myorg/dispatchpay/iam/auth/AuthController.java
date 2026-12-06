@@ -9,7 +9,6 @@ import org.myorg.dispatchpay.iam.auth.AuthDtos.OtpVerifyRequest;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.RefreshRequest;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.SignInConfig;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.TokenResponse;
-import org.myorg.dispatchpay.iam.auth.otp.OtpService;
 import org.myorg.dispatchpay.iam.auth.session.SessionService;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -30,14 +29,12 @@ public class AuthController {
 
     private static final String GENERIC_OTP_MESSAGE = "If the number can receive SMS, a code has been sent";
 //
-//    private final OtpService otpService;
     private final AuthService authService;
     private final SessionService sessionService;
     private final AuthProperties properties;
 
-    public AuthController(OtpService otpService, AuthService authService, SessionService sessionService,
+    public AuthController( AuthService authService, SessionService sessionService,
             AuthProperties properties) {
-//        this.otpService = otpService;
         this.authService = authService;
         this.sessionService = sessionService;
         this.properties = properties;
