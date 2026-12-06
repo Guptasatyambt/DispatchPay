@@ -27,7 +27,7 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 | Profile   | Purpose                                   | Configuration source                         |
 |-----------|-------------------------------------------|----------------------------------------------|
 | `dev`     | Local development (default)               | `.env` (git-ignored) + `application-dev.yml` |
-| `staging` | Shared environment                        | Environment variables only: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_PEPPER`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (optional `STORAGE_REGION`, `STORAGE_PUBLIC_ENDPOINT`); probes on `MANAGEMENT_PORT` (8081). The bucket must already exist |
+| `staging` | Shared environment                        | Environment variables only: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_PEPPER`, `FIREBASE_PROJECT_ID`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (optional `AUTH_DEFAULT_SIGN_IN_METHOD`, `STORAGE_REGION`, `STORAGE_PUBLIC_ENDPOINT`); probes on `MANAGEMENT_PORT` (8081). The bucket must already exist |
 | `test`    | Automated tests                           | Testcontainers (PostgreSQL, MinIO)           |
 
 ## Authentication (M01.S01–S03)
@@ -36,6 +36,8 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 |---|---|
 | `POST /v1/auth/otp/request` `{mobile, deviceId?}` | Always `202` with a generic body for any valid Indian mobile; `429` + `Retry-After` when limited |
 | `POST /v1/auth/otp/verify` `{mobile, code, deviceId?, deviceName?}` | Creates the account on first sign-in, opens a device session, returns tokens |
+| `POST /v1/auth/firebase` `{idToken, deviceId?, deviceName?}` | Exchanges a Firebase Phone Auth ID token for our tokens; same account per mobile as OTP sign-in |
+| `GET /v1/auth/config` | Anonymous; `{defaultSignInMethod}` (`FIREBASE` or `OTP`) tells the app which sign-in to offer |
 | `POST /v1/auth/token/refresh` `{refreshToken}` | Rotates the refresh token; reusing an old one revokes the session |
 | `POST /v1/sessions/revoke` `{scope, sessionId?}` | Authenticated sign-out: `CURRENT` (this device), `SESSION` + `sessionId` (one of your devices; others' are `404`), or `ALL`. Returns `revokedSessionIds`; repeating is a no-op |
 
@@ -45,6 +47,8 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 - OTP: 6 digits, 5 min, 5 attempts, 30 s resend cooldown, stored as HMAC with `OTP_PEPPER`.
 - Limits (fixed windows in PostgreSQL): 3 / 15 min and 10 / day per mobile, 10 / h per device, 30 / h per IP for requests; 60 / h per IP for verify and refresh.
 - SMS: implement `OtpSender` for the real provider. The `dev` profile prints codes to the console; other profiles fail to start without a sender.
+- Both sign-in methods are always on; `AUTH_DEFAULT_SIGN_IN_METHOD` (default `FIREBASE`) only changes what `/v1/auth/config` reports.
+- Firebase: the app signs in with Firebase Phone Auth and sends `currentUser.getIdToken()`. The backend checks the RS256 signature against Google's public keys, `iss`/`aud` for `FIREBASE_PROJECT_ID`, `sign_in_provider = phone`, and that `auth_time` is under 5 min old; the mobile comes only from `phone_number` (Indian numbers only, else `422`). No service account is needed. Bad tokens → `401 INVALID_FIREBASE_TOKEN`; 60 / h per IP. The Firebase uid is stored on `user_account.firebase_uid` and moves to the account that last signed in with it. SMS limits for this path are configured in Firebase (region policy, App Check).
 - Behind a proxy, set `server.forward-headers-strategy` so IP limits see the real client address.
 
 ## Businesses (M01.S04)

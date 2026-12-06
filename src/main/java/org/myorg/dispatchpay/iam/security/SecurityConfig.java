@@ -28,7 +28,9 @@ class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST,
-                                "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/token/refresh").permitAll()
+                                "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/firebase",
+                                "/v1/auth/token/refresh").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/v1/auth/config").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
                         // API docs; served only where springdoc.api-docs.enabled is true.
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**")

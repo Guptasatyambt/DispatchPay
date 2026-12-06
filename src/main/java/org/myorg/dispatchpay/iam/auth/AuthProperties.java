@@ -14,7 +14,8 @@ import org.springframework.validation.annotation.Validated;
 
 @Validated
 @ConfigurationProperties("dispatchpay.auth")
-public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session session, @Valid @NotNull Otp otp) {
+public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session session, @Valid @NotNull Otp otp,
+        @Valid @NotNull Firebase firebase, @NotNull SignInMethod defaultSignInMethod) {
 
     /**
      * @param secret HMAC-SHA256 signing key, at least 32 bytes; injected from the environment
@@ -43,6 +44,16 @@ public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session se
             @NotNull Duration resendCooldown,
             @NotBlank @Size(min = 32) String pepper,
             @Valid @NotNull Limits limits) {
+    }
+
+    /**
+     * @param projectId   Firebase project whose ID tokens are accepted (their {@code aud})
+     * @param jwkSetUri   Google's public keys that sign Firebase ID tokens
+     * @param maxAuthAge  how long after the phone sign-in on the device its token may be exchanged
+     * @param signInPerIp exchange attempts allowed per client IP
+     */
+    public record Firebase(@NotBlank String projectId, @NotBlank String jwkSetUri, @NotNull Duration maxAuthAge,
+            @Valid @NotNull RateLimitRule signInPerIp) {
     }
 
     public record Limits(

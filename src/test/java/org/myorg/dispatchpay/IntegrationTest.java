@@ -3,6 +3,7 @@ package org.myorg.dispatchpay;
 import org.junit.jupiter.api.BeforeEach;
 import org.myorg.dispatchpay.support.CapturingInvitationSender;
 import org.myorg.dispatchpay.support.CapturingOtpSender;
+import org.myorg.dispatchpay.support.FakeFirebaseTokenVerifier;
 import org.myorg.dispatchpay.support.RecordingEventHandler;
 import org.myorg.dispatchpay.support.WidgetService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,9 @@ public abstract class IntegrationTest {
     protected CapturingOtpSender otpSender;
 
     @Autowired
+    protected FakeFirebaseTokenVerifier firebaseTokens;
+
+    @Autowired
     protected CapturingInvitationSender invitationSender;
 
     @BeforeEach
@@ -56,6 +60,7 @@ public abstract class IntegrationTest {
         recordingHandler.reset();
         widgetService.reset();
         otpSender.reset();
+        firebaseTokens.reset();
         invitationSender.reset();
     }
 

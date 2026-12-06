@@ -78,6 +78,13 @@ dispatchpay:
         request-per-device: { limit: 10, window: 1h }
         request-per-ip: { limit: 30, window: 1h }
         verify-per-ip: { limit: 60, window: 1h }
+    # Sign-in the app offers (FIREBASE or OTP); both endpoints always work.
+    default-sign-in-method: ${AUTH_DEFAULT_SIGN_IN_METHOD:FIREBASE}
+    firebase:
+      project-id: ${FIREBASE_PROJECT_ID}
+      jwk-set-uri: https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com
+      max-auth-age: 5m
+      sign-in-per-ip: { limit: 60, window: 1h }
   invitation:
     ttl: 7d
   idempotency:

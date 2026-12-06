@@ -40,6 +40,31 @@ public class UserAccountRepository {
         return findByMobile(mobile).orElseThrow();
     }
 
+    /**
+     * Records the Firebase uid that just signed in to this account. A uid belongs to one account
+     * at a time, so it is first cleared from any other account that held it.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void linkFirebaseUid(UUID userId, String firebaseUid) {
+        Instant now = clock.instant();
+        jdbc.sql("""
+                        UPDATE user_account SET firebase_uid = NULL, updated_at = :now
+                        WHERE firebase_uid = :uid AND id <> :id
+                        """)
+                .param("uid", firebaseUid)
+                .param("id", userId)
+                .param("now", Timestamp.from(now))
+                .update();
+        jdbc.sql("""
+                        UPDATE user_account SET firebase_uid = :uid, updated_at = :now
+                        WHERE id = :id AND firebase_uid IS DISTINCT FROM :uid
+                        """)
+                .param("uid", firebaseUid)
+                .param("id", userId)
+                .param("now", Timestamp.from(now))
+                .update();
+    }
+
     public Optional<UserAccount> findByMobile(String mobile) {
         return jdbc.sql("SELECT id, mobile, status FROM user_account WHERE mobile = :mobile")
                 .param("mobile", mobile)

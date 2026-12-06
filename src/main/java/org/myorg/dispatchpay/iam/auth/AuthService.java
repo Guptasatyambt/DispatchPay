@@ -1,5 +1,7 @@
 package org.myorg.dispatchpay.iam.auth;
 
+import org.myorg.dispatchpay.iam.auth.firebase.FirebaseTokenVerifier;
+import org.myorg.dispatchpay.iam.auth.firebase.FirebaseTokenVerifier.FirebaseIdentity;
 import org.myorg.dispatchpay.iam.auth.otp.OtpService;
 import org.myorg.dispatchpay.iam.auth.session.SessionService;
 import org.myorg.dispatchpay.iam.auth.session.SessionTokens;
@@ -12,7 +14,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** OTP sign-in: verifying the code, creating the identity on first use and opening a session. */
+/**
+ * Sign-in by server OTP or by a Firebase phone ID token: proving the mobile, creating the identity
+ * on first use and opening a session. Both methods resolve to the same account per mobile.
+ */
 @Service
 public class AuthService {
 
@@ -22,15 +27,18 @@ public class AuthService {
     }
 
     private final OtpService otpService;
+    private final FirebaseTokenVerifier firebaseTokenVerifier;
     private final SessionService sessionService;
     private final UserAccountRepository users;
     private final RateLimiter rateLimiter;
     private final AuthProperties properties;
     private final TransactionTemplate transactionTemplate;
 
-    public AuthService(OtpService otpService, SessionService sessionService, UserAccountRepository users,
-            RateLimiter rateLimiter, AuthProperties properties, PlatformTransactionManager transactionManager) {
+    public AuthService(OtpService otpService, FirebaseTokenVerifier firebaseTokenVerifier,
+            SessionService sessionService, UserAccountRepository users, RateLimiter rateLimiter,
+            AuthProperties properties, PlatformTransactionManager transactionManager) {
         this.otpService = otpService;
+        this.firebaseTokenVerifier = firebaseTokenVerifier;
         this.sessionService = sessionService;
         this.users = users;
         this.rateLimiter = rateLimiter;
@@ -56,7 +64,31 @@ public class AuthService {
             }
             return new VerifyOutcome(sessionService.open(user, deviceId, deviceName), null);
         });
+        return tokensOrThrow(outcome);
+    }
 
+    /**
+     * Exchanges a Firebase ID token for a session. The token is verified before any transaction
+     * (it may fetch Google's keys) and the mobile comes only from its {@code phone_number} claim.
+     * The account records the token's Firebase uid.
+     */
+    public SessionTokens signInWithFirebase(String idToken, String deviceId, String deviceName, String clientIp) {
+        rateLimiter.consume("firebase-sign-in:ip", clientIp, properties.firebase().signInPerIp());
+        FirebaseIdentity identity = firebaseTokenVerifier.verify(idToken);
+        MobileNumber mobile = MobileNumber.parse(identity.phoneNumber());
+
+        VerifyOutcome outcome = transactionTemplate.execute(status -> {
+            UserAccount user = users.findOrCreateByMobile(mobile.e164());
+            if (!user.isActive()) {
+                return new VerifyOutcome(null, Rejection.DISABLED);
+            }
+            users.linkFirebaseUid(user.id(), identity.uid());
+            return new VerifyOutcome(sessionService.open(user, deviceId, deviceName), null);
+        });
+        return tokensOrThrow(outcome);
+    }
+
+    private static SessionTokens tokensOrThrow(VerifyOutcome outcome) {
         if (outcome.rejection() == Rejection.INVALID_OTP) {
             throw new ApiException(ErrorCode.INVALID_OTP, "The code is invalid or has expired");
         }

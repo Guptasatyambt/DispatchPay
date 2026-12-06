@@ -39,6 +39,23 @@ public final class AuthDtos {
         }
     }
 
+    /** @param idToken Firebase ID token from {@code currentUser.getIdToken()} right after phone sign-in */
+    public record FirebaseSignInRequest(
+            @NotBlank @Size(max = 4096) String idToken,
+            @Pattern(regexp = DEVICE_ID_PATTERN, message = "must be 8-128 letters, digits, '.', '_', ':' or '-'")
+            String deviceId,
+            @Size(max = 100) String deviceName) {
+
+        @Override
+        public String toString() {
+            return "FirebaseSignInRequest[idToken=<redacted>]";
+        }
+    }
+
+    /** @param defaultSignInMethod the method the app should offer; the other one keeps working */
+    public record SignInConfig(SignInMethod defaultSignInMethod) {
+    }
+
     public record RefreshRequest(@NotBlank @Size(max = 200) String refreshToken) {
 
         @Override

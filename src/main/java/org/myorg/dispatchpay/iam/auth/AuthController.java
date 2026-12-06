@@ -2,16 +2,19 @@ package org.myorg.dispatchpay.iam.auth;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.myorg.dispatchpay.iam.auth.AuthDtos.FirebaseSignInRequest;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.OtpRequest;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.OtpRequestAccepted;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.OtpVerifyRequest;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.RefreshRequest;
+import org.myorg.dispatchpay.iam.auth.AuthDtos.SignInConfig;
 import org.myorg.dispatchpay.iam.auth.AuthDtos.TokenResponse;
 import org.myorg.dispatchpay.iam.auth.otp.OtpService;
 import org.myorg.dispatchpay.iam.auth.session.SessionService;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,11 +33,14 @@ public class AuthController {
     private final OtpService otpService;
     private final AuthService authService;
     private final SessionService sessionService;
+    private final AuthProperties properties;
 
-    public AuthController(OtpService otpService, AuthService authService, SessionService sessionService) {
+    public AuthController(OtpService otpService, AuthService authService, SessionService sessionService,
+            AuthProperties properties) {
         this.otpService = otpService;
         this.authService = authService;
         this.sessionService = sessionService;
+        this.properties = properties;
     }
 
     /**
@@ -60,6 +66,27 @@ public class AuthController {
         var tokens = authService.verifyOtp(MobileNumber.parse(body.mobile()), body.code(), body.deviceId(),
                 body.deviceName(), request.getRemoteAddr());
         return noStore(TokenResponse.from(tokens));
+    }
+
+    /**
+     * Exchanges a Firebase ID token from phone sign-in on the device for a session, creating the
+     * user on first sign-in. The token must come from a sign-in within the last few minutes.
+     * Returns an access token and a refresh token; responses are never cached.
+     */
+    @PostMapping("/firebase")
+    ResponseEntity<TokenResponse> signInWithFirebase(@Valid @RequestBody FirebaseSignInRequest body,
+            HttpServletRequest request) {
+        var tokens = authService.signInWithFirebase(body.idToken(), body.deviceId(), body.deviceName(),
+                request.getRemoteAddr());
+        return noStore(TokenResponse.from(tokens));
+    }
+
+    /**
+     * Tells the app which sign-in method to offer by default. Both methods are always accepted.
+     */
+    @GetMapping("/config")
+    SignInConfig signInConfig() {
+        return new SignInConfig(properties.defaultSignInMethod());
     }
 
     /**

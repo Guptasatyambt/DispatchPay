@@ -7,6 +7,8 @@ dispatchpay:
   auth:
     jwt:
       secret: test-only-jwt-secret-0123456789abcdef
+    firebase:
+      project-id: dispatchpay-test
     otp:
       pepper: test-only-otp-pepper-0123456789abcdef
       limits:
