@@ -4,8 +4,8 @@
 spring:
   application:
     name: dispatchpay
-  profiles:
-    default: dev
+#  profiles:
+#    default: dev
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
