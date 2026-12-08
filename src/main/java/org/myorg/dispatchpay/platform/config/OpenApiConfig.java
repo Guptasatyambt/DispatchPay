@@ -53,14 +53,13 @@ class OpenApiConfig {
 
     /** Endpoints open to anonymous callers; keep in step with {@code SecurityConfig}. */
     private static final Set<String> PUBLIC_PATHS = Set.of(
-            "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/firebase", "/v1/auth/token/refresh",
-            "/v1/auth/config");
+            "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/token/refresh");
 
     private record ApiModule(String group, String title, String description) {
     }
 
     private static final ApiModule M01 = new ApiModule("m01-iam", "M01 Identity & access",
-            "OTP and Firebase phone sign-in, sessions, businesses, current access, invitations and workers.");
+            "Email OTP sign-up and sign-in, profile mobile, sessions, businesses, current access, invitations and workers.");
     private static final ApiModule M02 = new ApiModule("m02-audit", "M02 Audit",
             "Append-only audit history of the selected business.");
     private static final ApiModule M03 = new ApiModule("m03-masters", "M03 Godowns, products & customers",
@@ -119,7 +118,7 @@ class OpenApiConfig {
                                 .type(SecurityScheme.Type.HTTP)
                                 .scheme("bearer")
                                 .bearerFormat("JWT")
-                                .description("Access token from POST /v1/auth/otp/verify, /v1/auth/firebase "
+                                .description("Access token from POST /v1/auth/otp/verify "
                                         + "or /v1/auth/token/refresh"))
                         .addSchemas(PROBLEM, problemSchema()));
     }
@@ -292,9 +291,12 @@ class OpenApiConfig {
             ## Conventions (M00)
 
             - **Authentication**: `Authorization: Bearer <access token>` on every endpoint except \
-            `POST /v1/auth/otp/request`, `/v1/auth/otp/verify`, `/v1/auth/firebase`, \
-            `/v1/auth/token/refresh` and `GET /v1/auth/config`. Access \
+            `POST /v1/auth/otp/request`, `/v1/auth/otp/verify` and `/v1/auth/token/refresh`. \
+            Sign-up and sign-in are the same flow: a code sent to the email. Access \
             tokens last 15 minutes; refresh with the refresh token. Revoked sessions get `401` immediately.
+            - **Profile**: a mobile is required (not verified) before any business use. Until it is added \
+            with `PUT /v1/iam/me/mobile`, business-scoped endpoints, creating a business and accepting \
+            an invitation answer `403 PROFILE_INCOMPLETE`.
             - **Tenant selection**: business-scoped endpoints require `X-Business-Id`. Missing → \
             `422 BUSINESS_NOT_SELECTED`; a business you do not belong to → `404 NOT_FOUND`; suspended \
             membership → `403 MEMBERSHIP_SUSPENDED`. Permissions are checked per request.

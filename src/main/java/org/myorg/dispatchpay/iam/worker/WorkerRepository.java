@@ -20,11 +20,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 class WorkerRepository {
 
-    record WorkerRow(UUID membershipId, String mobile, String status, Instant joinedAt, long version) {
+    record WorkerRow(UUID membershipId, String email, String mobile, String status, Instant joinedAt, long version) {
     }
 
     private static final String WORKER_SELECT = """
-            SELECT m.id, u.mobile, m.status, m.created_at, m.version
+            SELECT m.id, u.email, u.mobile, m.status, m.created_at, m.version
             FROM business_membership m
             JOIN business b ON b.id = m.business_id
             JOIN user_account u ON u.id = m.user_id
@@ -151,7 +151,8 @@ class WorkerRepository {
     }
 
     private static WorkerRow map(ResultSet rs, int rowNum) throws SQLException {
-        return new WorkerRow(rs.getObject("id", UUID.class), rs.getString("mobile"), rs.getString("status"),
+        return new WorkerRow(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("mobile"),
+                rs.getString("status"),
                 rs.getTimestamp("created_at").toInstant(), rs.getLong("version"));
     }
 }

@@ -54,12 +54,25 @@ public class AccessService {
      */
     @Transactional(readOnly = true)
     public BusinessAccess resolve(UUID userId, UUID businessId) {
+        requireCompleteProfile(userId);
         MembershipRow row = repository.findMembership(userId, businessId)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "Business not found"));
         if (!MembershipRepository.Status.ACTIVE.name().equals(row.membershipStatus())) {
             throw new ApiException(ErrorCode.MEMBERSHIP_SUSPENDED, "Your access to this business is suspended");
         }
         return access(userId, row);
+    }
+
+    /**
+     * Business use requires a mobile on the profile. Checked on every business-scoped request and
+     * before creating a business or accepting an invitation.
+     */
+    @Transactional(readOnly = true)
+    public void requireCompleteProfile(UUID userId) {
+        if (!repository.hasMobile(userId)) {
+            throw new ApiException(ErrorCode.PROFILE_INCOMPLETE,
+                    "Add your mobile number to your profile before using a business");
+        }
     }
 
     private BusinessAccess access(UUID userId, MembershipRow row) {

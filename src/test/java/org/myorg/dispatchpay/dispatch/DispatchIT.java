@@ -40,8 +40,8 @@ import tools.jackson.databind.JsonNode;
  */
 class DispatchIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -53,8 +53,8 @@ class DispatchIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         main = create("/v1/godowns", "{\"name\":\"Main Godown\"}");
         shop = create("/v1/godowns", "{\"name\":\"Shop\"}");
@@ -325,8 +325,8 @@ class DispatchIT extends IntegrationTest {
 
     @Test
     void theOwnerSetsTheReversalWindow() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"DISPATCH_READ\",\"DISPATCH_CREATE\",\"DISPATCH_CONFIRM\",\"DISPATCH_REVERSE\"]", 0);
         assignGodowns(workerId, "[\"" + main + "\"]", 1);
 
@@ -448,8 +448,8 @@ class DispatchIT extends IntegrationTest {
         UUID shopDispatch = directDraft(shop, "1", "box");
         confirm(shopDispatch, newKey(), 0).andExpect(status().isOk());
 
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         iam.getScoped(worker, businessId, "/v1/dispatches").andExpect(status().isForbidden());
         grant(workerId, "[\"DISPATCH_READ\"]", 0);
         assignGodowns(workerId, "[\"" + shop + "\"]", 1);

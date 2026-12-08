@@ -17,11 +17,11 @@ import tools.jackson.databind.JsonNode;
 /** M01.S08 gate: cross-tenant ids disclose no worker details. */
 class WorkerIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_A = "+919100000001";
-    private static final String WORKER_B = "+919100000002";
-    private static final String WORKER_C = "+919100000003";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_A = "worker-a@example.test";
+    private static final String WORKER_B = "worker-b@example.test";
+    private static final String WORKER_C = "worker-c@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -29,15 +29,15 @@ class WorkerIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
     }
 
     @Test
     void ownerListsWorkersPageByPageWithoutThemselves() throws Exception {
-        for (String mobile : List.of(WORKER_A, WORKER_B, WORKER_C)) {
-            iam.addWorker(owner, businessId, iam.signIn(mobile), mobile);
+        for (String email : List.of(WORKER_A, WORKER_B, WORKER_C)) {
+            iam.addWorker(owner, businessId, iam.signIn(email), email);
         }
 
         JsonNode first = iam.read(iam.getScoped(owner, businessId, "/v1/iam/workers?size=2")
@@ -47,19 +47,22 @@ class WorkerIT extends IntegrationTest {
         JsonNode second = iam.read(iam.getScoped(owner, businessId, "/v1/iam/workers?page=1&size=2")
                 .andExpect(status().isOk()));
 
-        List<String> mobiles = new ArrayList<>();
-        first.get("items").forEach(item -> mobiles.add(item.get("mobile").asString()));
-        second.get("items").forEach(item -> mobiles.add(item.get("mobile").asString()));
-        assertThat(mobiles).containsExactlyInAnyOrder(WORKER_A, WORKER_B, WORKER_C);
+        List<String> emails = new ArrayList<>();
+        first.get("items").forEach(item -> emails.add(item.get("email").asString()));
+        second.get("items").forEach(item -> emails.add(item.get("email").asString()));
+        assertThat(emails).containsExactlyInAnyOrder(WORKER_A, WORKER_B, WORKER_C);
     }
 
     @Test
-    void listedWorkersCarryOnlyMembershipFacts() throws Exception {
+    void listedWorkersCarryMembershipFactsEmailAndMobile() throws Exception {
         iam.addWorker(owner, businessId, iam.signIn(WORKER_A), WORKER_A);
 
         JsonNode item = iam.read(iam.getScoped(owner, businessId, "/v1/iam/workers")).get("items").get(0);
 
-        assertThat(item.propertyNames()).containsExactlyInAnyOrder("membershipId", "mobile", "status", "joinedAt");
+        assertThat(item.propertyNames()).containsExactlyInAnyOrder("membershipId", "email", "mobile", "status",
+                "joinedAt");
+        assertThat(item.get("email").asString()).isEqualTo(WORKER_A);
+        assertThat(item.get("mobile").asString()).isEqualTo("+91" + IamClient.DEFAULT_MOBILE);
         assertThat(item.get("status").asString()).isEqualTo("ACTIVE");
     }
 
@@ -76,7 +79,8 @@ class WorkerIT extends IntegrationTest {
         JsonNode detail = iam.read(iam.getScoped(owner, businessId, "/v1/iam/workers/" + membership)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.membershipId").value(membership.toString()))
-                .andExpect(jsonPath("$.mobile").value(WORKER_A))
+                .andExpect(jsonPath("$.email").value(WORKER_A))
+                .andExpect(jsonPath("$.mobile").value("+91" + IamClient.DEFAULT_MOBILE))
                 .andExpect(jsonPath("$.status").value("SUSPENDED"))
                 .andExpect(jsonPath("$.permissions[0]").value("ORDER_READ"))
                 .andExpect(jsonPath("$.permissions[1]").value("ORDER_CREATE"))

@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
 /** M01.S02 gate: expired or reused credentials fail; refresh rotation is atomic. */
 class SessionIT extends IntegrationTest {
 
-    private static final String MOBILE = "+919876543210";
+    private static final String EMAIL = "user@example.test";
 
     @Autowired
     SessionService sessionService;
@@ -45,15 +45,15 @@ class SessionIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() {
-        auth = new AuthTestClient(mockMvc, otpSender);
+        auth = new AuthTestClient(mockMvc, emailSender);
     }
 
     // --- OTP verification ---------------------------------------------------------------------
 
     @Test
     void verifyCreatesUserAndIssuesUsableTokens() throws Exception {
-        auth.requestOtp(MOBILE);
-        JsonNode tokens = auth.read(auth.verify(MOBILE, otpSender.lastCode(MOBILE))
+        auth.requestOtp(EMAIL);
+        JsonNode tokens = auth.read(auth.verify(EMAIL, emailSender.lastCode(EMAIL))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.tokenType").value("Bearer")));
@@ -68,8 +68,8 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void repeatSignInReusesTheIdentityWithANewSession() throws Exception {
-        JsonNode first = auth.signIn(MOBILE);
-        JsonNode second = auth.signIn(MOBILE);
+        JsonNode first = auth.signIn(EMAIL);
+        JsonNode second = auth.signIn(EMAIL);
 
         assertThat(second.get("userId")).isEqualTo(first.get("userId"));
         assertThat(second.get("sessionId")).isNotEqualTo(first.get("sessionId"));
@@ -78,45 +78,45 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void wrongCodeIsRejectedAndChallengeLocksAfterMaxAttempts() throws Exception {
-        auth.requestOtp(MOBILE);
-        String code = otpSender.lastCode(MOBILE);
+        auth.requestOtp(EMAIL);
+        String code = emailSender.lastCode(EMAIL);
         String wrong = code.equals("000000") ? "111111" : "000000";
 
         for (int i = 0; i < 5; i++) {
-            auth.verify(MOBILE, wrong)
+            auth.verify(EMAIL, wrong)
                     .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.code").value("INVALID_OTP"));
         }
 
-        auth.verify(MOBILE, code).andExpect(status().isUnauthorized());
+        auth.verify(EMAIL, code).andExpect(status().isUnauthorized());
         assertThat(count("user_account")).isZero();
         assertThat(jdbc.sql("SELECT status FROM otp_challenge").query(String.class).single()).isEqualTo("LOCKED");
     }
 
     @Test
     void expiredCodeIsRejected() throws Exception {
-        auth.requestOtp(MOBILE);
+        auth.requestOtp(EMAIL);
         jdbc.sql("UPDATE otp_challenge SET expires_at = now() - interval '1 second'").update();
 
-        auth.verify(MOBILE, otpSender.lastCode(MOBILE)).andExpect(status().isUnauthorized());
+        auth.verify(EMAIL, emailSender.lastCode(EMAIL)).andExpect(status().isUnauthorized());
     }
 
     @Test
     void codeIsSingleUse() throws Exception {
-        auth.requestOtp(MOBILE);
-        String code = otpSender.lastCode(MOBILE);
+        auth.requestOtp(EMAIL);
+        String code = emailSender.lastCode(EMAIL);
 
-        auth.verify(MOBILE, code).andExpect(status().isOk());
-        auth.verify(MOBILE, code)
+        auth.verify(EMAIL, code).andExpect(status().isOk());
+        auth.verify(EMAIL, code)
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_OTP"));
     }
 
     @Test
-    void numberWithoutChallengeFailsExactlyLikeAWrongCode() throws Exception {
-        auth.requestOtp(MOBILE);
-        JsonNode wrongCode = auth.read(auth.verify(MOBILE, "000001"));
-        JsonNode noChallenge = auth.read(auth.verify("+919123456789", "000001"));
+    void emailWithoutChallengeFailsExactlyLikeAWrongCode() throws Exception {
+        auth.requestOtp(EMAIL);
+        JsonNode wrongCode = auth.read(auth.verify(EMAIL, "000001"));
+        JsonNode noChallenge = auth.read(auth.verify("unknown@example.test", "000001"));
 
         assertThat(noChallenge.get("code")).isEqualTo(wrongCode.get("code"));
         assertThat(noChallenge.get("detail")).isEqualTo(wrongCode.get("detail"));
@@ -124,11 +124,11 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void disabledAccountCannotSignIn() throws Exception {
-        auth.signIn(MOBILE);
+        auth.signIn(EMAIL);
         jdbc.sql("UPDATE user_account SET status = 'DISABLED'").update();
 
-        auth.requestOtp(MOBILE);
-        auth.verify(MOBILE, otpSender.lastCode(MOBILE))
+        auth.requestOtp(EMAIL);
+        auth.verify(EMAIL, emailSender.lastCode(EMAIL))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_DISABLED"));
     }
@@ -137,7 +137,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void protectedEndpointRejectsMissingTamperedAndExpiredTokens() throws Exception {
-        JsonNode tokens = auth.signIn(MOBILE);
+        JsonNode tokens = auth.signIn(EMAIL);
         String accessToken = tokens.get("accessToken").asString();
 
         mockMvc.perform(get("/v1/test/whoami"))
@@ -155,7 +155,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void refreshRotatesTokens() throws Exception {
-        JsonNode first = auth.signIn(MOBILE);
+        JsonNode first = auth.signIn(EMAIL);
 
         JsonNode second = auth.read(auth.refresh(first.get("refreshToken").asString())
                 .andExpect(status().isOk())
@@ -169,7 +169,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void reusingARotatedRefreshTokenRevokesTheWholeSession() throws Exception {
-        JsonNode first = auth.signIn(MOBILE);
+        JsonNode first = auth.signIn(EMAIL);
         JsonNode second = auth.read(auth.refresh(first.get("refreshToken").asString()));
 
         auth.refresh(first.get("refreshToken").asString())
@@ -185,7 +185,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void expiredRefreshTokenIsRejected() throws Exception {
-        JsonNode tokens = auth.signIn(MOBILE);
+        JsonNode tokens = auth.signIn(EMAIL);
         jdbc.sql("UPDATE refresh_token SET expires_at = now() - interval '1 second'").update();
 
         auth.refresh(tokens.get("refreshToken").asString()).andExpect(status().isUnauthorized());
@@ -193,7 +193,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void expiredSessionRejectsRefresh() throws Exception {
-        JsonNode tokens = auth.signIn(MOBILE);
+        JsonNode tokens = auth.signIn(EMAIL);
         jdbc.sql("UPDATE auth_session SET expires_at = now() - interval '1 second'").update();
 
         auth.refresh(tokens.get("refreshToken").asString()).andExpect(status().isUnauthorized());
@@ -208,7 +208,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void disabledAccountCannotRefresh() throws Exception {
-        JsonNode tokens = auth.signIn(MOBILE);
+        JsonNode tokens = auth.signIn(EMAIL);
         jdbc.sql("UPDATE user_account SET status = 'DISABLED'").update();
 
         auth.refresh(tokens.get("refreshToken").asString())
@@ -218,7 +218,7 @@ class SessionIT extends IntegrationTest {
 
     @Test
     void concurrentRefreshWithTheSameTokenSucceedsAtMostOnce() throws Exception {
-        String refreshToken = auth.signIn(MOBILE).get("refreshToken").asString();
+        String refreshToken = auth.signIn(EMAIL).get("refreshToken").asString();
         int threads = 6;
         CountDownLatch start = new CountDownLatch(1);
         List<Future<?>> futures = new ArrayList<>();

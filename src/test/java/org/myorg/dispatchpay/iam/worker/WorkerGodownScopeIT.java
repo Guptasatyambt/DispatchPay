@@ -24,9 +24,9 @@ import tools.jackson.databind.JsonNode;
 /** M01.S10 gate: a worker is denied operations outside their godown scope even with the action permission. */
 class WorkerGodownScopeIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -38,11 +38,11 @@ class WorkerGodownScopeIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
-        worker = iam.signIn(WORKER_MOBILE);
-        workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        worker = iam.signIn(WORKER_EMAIL);
+        workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         main = createGodown(owner, businessId, "Main Godown");
         annex = createGodown(owner, businessId, "Annex");
     }

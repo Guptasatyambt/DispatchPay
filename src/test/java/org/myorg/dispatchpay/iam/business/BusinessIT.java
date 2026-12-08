@@ -19,6 +19,7 @@ import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 import org.myorg.dispatchpay.IntegrationTest;
+import org.myorg.dispatchpay.support.IamClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
@@ -30,8 +31,8 @@ import tools.jackson.databind.json.JsonMapper;
 /** M01.S04 gate: no activated business without owner; concurrent registration cannot duplicate ownership. */
 class BusinessIT extends IntegrationTest {
 
-    private static final String MOBILE = "+919876543210";
-    private static final String OTHER_MOBILE = "+919123456789";
+    private static final String EMAIL = "user@example.test";
+    private static final String OTHER_EMAIL = "other@example.test";
 
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -42,7 +43,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void createsBusinessWithTheCallerAsActiveOwner() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
 
         JsonNode created = read(create(owner, "key-create-0001", "{\"name\":\"  Sharma Traders \"}")
                 .andExpect(status().isCreated())
@@ -62,7 +63,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void acceptsAnExplicitTimezone() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
 
         create(owner, "key-create-0002", "{\"name\":\"Dubai Branch\",\"timezone\":\"Asia/Dubai\"}")
                 .andExpect(status().isCreated())
@@ -71,7 +72,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void retryWithTheSameKeyReplaysTheOriginalBusiness() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
         String body = "{\"name\":\"Sharma Traders\"}";
 
         JsonNode first = read(create(owner, "key-retry-0001", body).andExpect(status().isCreated()));
@@ -86,7 +87,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void reusingAKeyForADifferentBusinessConflicts() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
         create(owner, "key-reuse-0001", "{\"name\":\"First\"}").andExpect(status().isCreated());
 
         create(owner, "key-reuse-0001", "{\"name\":\"Second\"}")
@@ -97,8 +98,8 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void idempotencyKeysAreScopedPerUser() throws Exception {
-        JsonNode first = signIn(MOBILE);
-        JsonNode second = signIn(OTHER_MOBILE);
+        JsonNode first = signIn(EMAIL);
+        JsonNode second = signIn(OTHER_EMAIL);
 
         JsonNode a = read(create(first, "key-shared-0001", "{\"name\":\"Same\"}").andExpect(status().isCreated()));
         JsonNode b = read(create(second, "key-shared-0001", "{\"name\":\"Same\"}").andExpect(status().isCreated()));
@@ -109,7 +110,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void aUserMayOwnSeveralBusinesses() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
 
         create(owner, "key-multi-0001", "{\"name\":\"Shop One\"}").andExpect(status().isCreated());
         create(owner, "key-multi-0002", "{\"name\":\"Shop Two\"}").andExpect(status().isCreated());
@@ -121,7 +122,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void requiresAnIdempotencyKey() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
 
         mockMvc.perform(post("/v1/businesses")
                         .header("Authorization", bearer(owner))
@@ -134,7 +135,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void rejectsInvalidInput() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
 
         create(owner, "key-invalid-0001", "{\"name\":\"   \"}")
                 .andExpect(status().isUnprocessableContent())
@@ -161,7 +162,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void concurrentSubmissionsWithOneKeyCreateOneBusinessAndOneOwner() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
         int threads = 6;
         CountDownLatch start = new CountDownLatch(1);
         List<Future<ResultActions>> futures = new ArrayList<>();
@@ -194,7 +195,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void businessCannotBeCommittedWithoutItsOwnerMembership() throws Exception {
-        UUID userId = userId(signIn(MOBILE));
+        UUID userId = userId(signIn(EMAIL));
 
         assertThatThrownBy(() -> inTransaction(() -> insertBusiness(UUID.randomUUID(), UUID.randomUUID(), userId)))
                 .hasStackTraceContaining("fk_business_owner_membership");
@@ -203,8 +204,8 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void ownerMustBeAMembershipOfTheSameBusiness() throws Exception {
-        JsonNode owner = signIn(MOBILE);
-        UUID worker = userId(signIn(OTHER_MOBILE));
+        JsonNode owner = signIn(EMAIL);
+        UUID worker = userId(signIn(OTHER_EMAIL));
         UUID shopOne = UUID.fromString(
                 read(create(owner, "key-foreign-0001", "{\"name\":\"Shop One\"}")).get("id").asString());
         UUID workerInShopOne = UUID.randomUUID();
@@ -217,7 +218,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void aBusinessHasOneOwnerSoASecondCannotBeAdded() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
         JsonNode created = read(create(owner, "key-second-0001", "{\"name\":\"Shop One\"}"));
         UUID ownerMembership = UUID.fromString(created.get("membershipId").asString());
 
@@ -230,7 +231,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void ownerMembershipCannotBeSuspendedWhileTheBusinessIsActive() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
         JsonNode created = read(create(owner, "key-suspend-0001", "{\"name\":\"Shop One\"}"));
 
         assertThatThrownBy(() -> inTransaction(() -> jdbc.sql(
@@ -242,7 +243,7 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void ownerMembershipCannotBeDeleted() throws Exception {
-        JsonNode owner = signIn(MOBILE);
+        JsonNode owner = signIn(EMAIL);
         read(create(owner, "key-delete-0001", "{\"name\":\"Shop One\"}"));
 
         // Refused by the ownership key, or earlier by the audit event that attributes the creation to it.
@@ -253,8 +254,8 @@ class BusinessIT extends IntegrationTest {
 
     @Test
     void aWorkerMembershipCanBeSuspended() throws Exception {
-        JsonNode owner = signIn(MOBILE);
-        UUID worker = userId(signIn(OTHER_MOBILE));
+        JsonNode owner = signIn(EMAIL);
+        UUID worker = userId(signIn(OTHER_EMAIL));
         UUID businessId = UUID.fromString(
                 read(create(owner, "key-worker-0001", "{\"name\":\"Shop One\"}")).get("id").asString());
 
@@ -269,13 +270,9 @@ class BusinessIT extends IntegrationTest {
 
     // --- helpers ------------------------------------------------------------------------------
 
-    private JsonNode signIn(String mobile) throws Exception {
-        mockMvc.perform(post("/v1/auth/otp/request")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"mobile\":\"" + mobile + "\"}"));
-        return read(mockMvc.perform(post("/v1/auth/otp/verify")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"mobile\":\"" + mobile + "\",\"code\":\"" + otpSender.lastCode(mobile) + "\"}")));
+    /** Signs up by email and adds the profile mobile, as every business user must. */
+    private JsonNode signIn(String email) throws Exception {
+        return new IamClient(mockMvc, emailSender).signIn(email);
     }
 
     private ResultActions create(JsonNode caller, String idempotencyKey, String body) throws Exception {

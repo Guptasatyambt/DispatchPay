@@ -21,14 +21,15 @@ class OtpChallengeRepository {
         this.jdbc = jdbc;
     }
 
-    Optional<ActiveChallenge> lockActive(String mobile) {
+    Optional<ActiveChallenge> lockActive(String channel, String recipient) {
         return jdbc.sql("""
                         SELECT id, code_hash, attempts, max_attempts, created_at, expires_at
                         FROM otp_challenge
-                        WHERE mobile = :mobile AND status = 'ACTIVE'
+                        WHERE channel = :channel AND recipient = :recipient AND status = 'ACTIVE'
                         FOR UPDATE
                         """)
-                .param("mobile", mobile)
+                .param("channel", channel)
+                .param("recipient", recipient)
                 .query((rs, rowNum) -> new ActiveChallenge(
                         rs.getObject("id", UUID.class),
                         rs.getString("code_hash"),
@@ -39,15 +40,18 @@ class OtpChallengeRepository {
                 .optional();
     }
 
-    void insert(UUID id, String mobile, String codeHash, String deviceId, int maxAttempts, Instant now,
-            Instant expiresAt) {
+    void insert(UUID id, String channel, String recipient, String codeHash, String deviceId, int maxAttempts,
+            Instant now, Instant expiresAt) {
         jdbc.sql("""
                         INSERT INTO otp_challenge
-                            (id, mobile, code_hash, device_id, status, attempts, max_attempts, created_at, expires_at)
-                        VALUES (:id, :mobile, :codeHash, :deviceId, 'ACTIVE', 0, :maxAttempts, :now, :expiresAt)
+                            (id, channel, recipient, code_hash, device_id, status, attempts, max_attempts,
+                             created_at, expires_at)
+                        VALUES (:id, :channel, :recipient, :codeHash, :deviceId, 'ACTIVE', 0, :maxAttempts,
+                                :now, :expiresAt)
                         """)
                 .param("id", id)
-                .param("mobile", mobile)
+                .param("channel", channel)
+                .param("recipient", recipient)
                 .param("codeHash", codeHash)
                 .param("deviceId", deviceId)
                 .param("maxAttempts", maxAttempts)

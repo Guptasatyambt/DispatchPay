@@ -26,8 +26,8 @@ import tools.jackson.databind.JsonNode;
 /** M01.S03 gate: revoked sessions fail subsequent protected requests. */
 class SessionRevokeIT extends IntegrationTest {
 
-    private static final String MOBILE = "+919876543210";
-    private static final String OTHER_MOBILE = "+919123456789";
+    private static final String EMAIL = "user@example.test";
+    private static final String OTHER_EMAIL = "other@example.test";
 
     @Autowired
     SessionService sessionService;
@@ -36,13 +36,13 @@ class SessionRevokeIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() {
-        auth = new AuthTestClient(mockMvc, otpSender);
+        auth = new AuthTestClient(mockMvc, emailSender);
     }
 
     @Test
     void revokingTheCurrentSessionSignsOutOnlyThisDevice() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
-        JsonNode tablet = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
+        JsonNode tablet = auth.signIn(EMAIL);
 
         auth.revokeSessions(phone, "{\"scope\":\"CURRENT\"}")
                 .andExpect(status().isOk())
@@ -62,8 +62,8 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void revokingAnotherOwnSessionSignsOutThatDevice() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
-        JsonNode lostTablet = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
+        JsonNode lostTablet = auth.signIn(EMAIL);
 
         auth.revokeSessions(phone, sessionScope(lostTablet.get("sessionId").asString()))
                 .andExpect(status().isOk())
@@ -76,9 +76,9 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void revokingAllSessionsSignsOutEveryDeviceIncludingTheCaller() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
-        JsonNode tablet = auth.signIn(MOBILE);
-        JsonNode otherUser = auth.signIn(OTHER_MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
+        JsonNode tablet = auth.signIn(EMAIL);
+        JsonNode otherUser = auth.signIn(OTHER_EMAIL);
 
         auth.revokeSessions(phone, "{\"scope\":\"ALL\"}")
                 .andExpect(status().isOk())
@@ -92,16 +92,16 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void signingInAgainAfterRevocationWorks() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
         auth.revokeSessions(phone, "{\"scope\":\"ALL\"}").andExpect(status().isOk());
 
-        auth.whoAmI(auth.signIn(MOBILE)).andExpect(status().isOk());
+        auth.whoAmI(auth.signIn(EMAIL)).andExpect(status().isOk());
     }
 
     @Test
     void anotherUsersSessionIsNotFoundAndStaysActive() throws Exception {
-        JsonNode attacker = auth.signIn(MOBILE);
-        JsonNode victim = auth.signIn(OTHER_MOBILE);
+        JsonNode attacker = auth.signIn(EMAIL);
+        JsonNode victim = auth.signIn(OTHER_EMAIL);
 
         auth.revokeSessions(attacker, sessionScope(victim.get("sessionId").asString()))
                 .andExpect(status().isNotFound())
@@ -112,8 +112,8 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void unknownSessionIsNotFoundLikeAnotherUsersSession() throws Exception {
-        JsonNode caller = auth.signIn(MOBILE);
-        JsonNode victim = auth.signIn(OTHER_MOBILE);
+        JsonNode caller = auth.signIn(EMAIL);
+        JsonNode victim = auth.signIn(OTHER_EMAIL);
 
         JsonNode unknown = auth.read(auth.revokeSessions(caller, sessionScope(UUID.randomUUID().toString())));
         JsonNode foreign = auth.read(auth.revokeSessions(caller, sessionScope(victim.get("sessionId").asString())));
@@ -124,8 +124,8 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void revokingAnAlreadyRevokedSessionIsANoOp() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
-        JsonNode tablet = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
+        JsonNode tablet = auth.signIn(EMAIL);
         String tabletSession = sessionScope(tablet.get("sessionId").asString());
 
         auth.revokeSessions(phone, tabletSession).andExpect(status().isOk());
@@ -138,7 +138,7 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void invalidRequestsAreRejected() throws Exception {
-        JsonNode caller = auth.signIn(MOBILE);
+        JsonNode caller = auth.signIn(EMAIL);
 
         auth.revokeSessions(caller, "{\"scope\":\"SESSION\"}")
                 .andExpect(status().isUnprocessableContent())
@@ -162,7 +162,7 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void revokedAccessTokenCannotRevokeAgain() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
         auth.revokeSessions(phone, "{\"scope\":\"CURRENT\"}").andExpect(status().isOk());
 
         auth.revokeSessions(phone, "{\"scope\":\"ALL\"}").andExpect(status().isUnauthorized());
@@ -170,7 +170,7 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void disabledAccountsAccessTokensStopWorking() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
         jdbc.sql("UPDATE user_account SET status = 'DISABLED'").update();
 
         auth.whoAmI(phone).andExpect(status().isUnauthorized());
@@ -178,7 +178,7 @@ class SessionRevokeIT extends IntegrationTest {
 
     @Test
     void expiredSessionsAccessTokensStopWorking() throws Exception {
-        JsonNode phone = auth.signIn(MOBILE);
+        JsonNode phone = auth.signIn(EMAIL);
         jdbc.sql("UPDATE auth_session SET expires_at = now() - interval '1 second'").update();
 
         auth.whoAmI(phone).andExpect(status().isUnauthorized());
@@ -188,7 +188,7 @@ class SessionRevokeIT extends IntegrationTest {
     void refreshRacingWithRevokeAllNeverLeavesAUsableSession() throws Exception {
         for (int round = 0; round < 10; round++) {
             jdbc.sql("TRUNCATE rate_limit_bucket, otp_challenge").update();
-            JsonNode phone = auth.signIn(MOBILE);
+            JsonNode phone = auth.signIn(EMAIL);
             UUID userId = UUID.fromString(phone.get("userId").asString());
             CountDownLatch start = new CountDownLatch(1);
 

@@ -34,9 +34,9 @@ import tools.jackson.databind.JsonNode;
  */
 class ProductIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -44,8 +44,8 @@ class ProductIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
     }
 
@@ -255,8 +255,8 @@ class ProductIT extends IntegrationTest {
 
     @Test
     void workersNeedProductPermissions() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         UUID product = id(create(owner, businessId, "SALT-1KG", "Tata Salt", "KG", newKey()));
 
         iam.getScoped(worker, businessId, "/v1/products").andExpect(status().isForbidden());

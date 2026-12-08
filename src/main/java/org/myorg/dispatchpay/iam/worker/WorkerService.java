@@ -27,8 +27,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Owner-only management of the business's workers. Only membership facts and the mobile the owner
- * invited are exposed: never the global user id, other businesses, sessions or devices.
+ * Owner-only management of the business's workers. Only membership facts and each worker's email and
+ * profile mobile are exposed: never the global user id, other businesses, sessions or devices.
  *
  * <p>Access is evaluated from the database on every request (there is no permission cache), so a
  * committed change applies to the worker's next request. Every change is audited in its transaction.
@@ -40,12 +40,14 @@ public class WorkerService {
     private static final String ACTIVE = MembershipRepository.Status.ACTIVE.name();
     private static final String SUSPENDED = MembershipRepository.Status.SUSPENDED.name();
 
-    public record WorkerSummary(UUID membershipId, String mobile, String status, Instant joinedAt) {
+    /** @param mobile the worker's profile mobile (E.164), as they entered it; not verified */
+    public record WorkerSummary(UUID membershipId, String email, String mobile, String status, Instant joinedAt) {
     }
 
     /** @param version authorization version; send it back to change this worker's access */
     public record WorkerDetail(
             UUID membershipId,
+            String email,
             String mobile,
             String status,
             Instant joinedAt,
@@ -70,7 +72,8 @@ public class WorkerService {
     public PageResponse<WorkerSummary> list(BusinessAccess access, PageQuery page) {
         access.requireOwner();
         List<WorkerSummary> items = workers.findPage(access.businessId(), page.offset(), page.size()).stream()
-                .map(row -> new WorkerSummary(row.membershipId(), row.mobile(), row.status(), row.joinedAt()))
+                .map(row -> new WorkerSummary(row.membershipId(), row.email(), row.mobile(), row.status(),
+                        row.joinedAt()))
                 .toList();
         return PageResponse.of(items, page, workers.count(access.businessId()));
     }
@@ -204,8 +207,8 @@ public class WorkerService {
         List<Permission> permissions = accessService.grantedPermissions(businessId, row.membershipId()).stream()
                 .sorted()
                 .toList();
-        return new WorkerDetail(row.membershipId(), row.mobile(), row.status(), row.joinedAt(), permissions,
-                accessService.godownScope(businessId, row.membershipId()), row.version());
+        return new WorkerDetail(row.membershipId(), row.email(), row.mobile(), row.status(), row.joinedAt(),
+                permissions, accessService.godownScope(businessId, row.membershipId()), row.version());
     }
 
     private static ApiException notFound() {

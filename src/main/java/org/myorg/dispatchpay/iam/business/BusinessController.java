@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.myorg.dispatchpay.iam.access.AccessService;
 import org.myorg.dispatchpay.iam.business.BusinessService.BusinessCreated;
 import org.myorg.dispatchpay.platform.idempotency.IdempotentCommandExecutor;
 import org.myorg.dispatchpay.platform.idempotency.IdempotentRequest;
@@ -54,15 +55,18 @@ public class BusinessController {
     }
 
     private final BusinessService businessService;
+    private final AccessService accessService;
     private final IdempotentCommandExecutor idempotentExecutor;
 
-    public BusinessController(BusinessService businessService, IdempotentCommandExecutor idempotentExecutor) {
+    public BusinessController(BusinessService businessService, AccessService accessService,
+            IdempotentCommandExecutor idempotentExecutor) {
         this.businessService = businessService;
+        this.accessService = accessService;
         this.idempotentExecutor = idempotentExecutor;
     }
 
     /**
-     * Creates a business owned by the caller.
+     * Creates a business owned by the caller, who must have added a mobile to their profile.
      * {@code timezone} defaults to {@code Asia/Kolkata}. Takes an {@code Idempotency-Key}; answers {@code 201}.
      */
     @PostMapping
@@ -71,6 +75,7 @@ public class BusinessController {
             @Valid @RequestBody CreateBusinessRequest body,
             @AuthenticationPrincipal Jwt jwt) {
         UUID userId = UUID.fromString(jwt.getSubject());
+        accessService.requireCompleteProfile(userId);
         CreateBusinessRequest command = body.normalized();
         IdempotentRequest request = new IdempotentRequest("user:" + userId, "businesses.create", idempotencyKey,
                 command);

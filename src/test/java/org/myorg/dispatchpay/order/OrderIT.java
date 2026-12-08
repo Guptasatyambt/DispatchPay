@@ -37,9 +37,9 @@ import tools.jackson.databind.JsonNode;
  */
 class OrderIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -52,8 +52,8 @@ class OrderIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         main = create(owner, businessId, "/v1/godowns", "{\"name\":\"Main Godown\"}");
         shop = create(owner, businessId, "/v1/godowns", "{\"name\":\"Shop\"}");
@@ -229,8 +229,8 @@ class OrderIT extends IntegrationTest {
 
     @Test
     void workersSeeAndActOnlyOnOrdersOfTheirGodowns() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         UUID atMain = draft(ram, main, soap, "1", "2026-11-30");
         UUID atShop = draft(ram, shop, soap, "1", "2026-11-30");
 
@@ -495,8 +495,8 @@ class OrderIT extends IntegrationTest {
 
     @Test
     void dispatchDraftsNeedTheDispatchPermission() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         UUID order = draft(ram, main, soap, "2", "2026-11-30");
         confirm(owner, order, 0).andExpect(status().isOk());
         grant(workerId, "[\"ORDER_READ\"]", 0);

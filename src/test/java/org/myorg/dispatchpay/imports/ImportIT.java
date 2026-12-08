@@ -39,9 +39,9 @@ import tools.jackson.databind.JsonNode;
  */
 class ImportIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private static final String PRODUCTS_CSV = """
             sku,name,baseUnit,brand,packSize,price,aliases,conversions
@@ -67,8 +67,8 @@ class ImportIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         ownerMembership = jdbc.sql("SELECT owner_membership_id FROM business WHERE id = :id")
                 .param("id", businessId).query(UUID.class).single();
@@ -130,8 +130,8 @@ class ImportIT extends IntegrationTest {
 
     @Test
     void importTypesNeedImportAndTypePermissions() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
 
         create(worker, "PRODUCTS", "p.csv", 10, newKey())
                 .andExpect(status().isForbidden())
@@ -245,8 +245,8 @@ class ImportIT extends IntegrationTest {
 
     @Test
     void validationStopsWhenTheMemberLosesAccessBeforeTheWorkerRuns() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"IMPORT_MANAGE\",\"PRODUCT_MANAGE\"]", 0);
         UUID id = uploaded(worker, "PRODUCTS", bytes(PRODUCTS_CSV));
         validate(worker, id, newKey()).andExpect(status().isAccepted());
@@ -384,8 +384,8 @@ class ImportIT extends IntegrationTest {
 
     @Test
     void customerCreditColumnsNeedTheReceivablesPermission() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"IMPORT_MANAGE\",\"CUSTOMER_MANAGE\"]", 0);
         String csv = """
                 username,name,paymentTermsDays,creditLimit
@@ -423,8 +423,8 @@ class ImportIT extends IntegrationTest {
                 OIL-1L,Main Godown,0,
                 SALT-1KG,Main Godown,1,BAG
                 """;
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"IMPORT_MANAGE\",\"STOCK_INWARD\"]", 0);
         assignGodowns(workerId, "[\"" + main + "\"]", 1);
 

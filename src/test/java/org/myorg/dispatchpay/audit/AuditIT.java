@@ -32,9 +32,9 @@ import tools.jackson.databind.JsonNode;
  */
 class AuditIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     @Autowired
     AuditWriter auditWriter;
@@ -49,8 +49,8 @@ class AuditIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         ownerMembership = jdbc.sql("SELECT owner_membership_id FROM business WHERE id = :id")
                 .param("id", businessId).query(UUID.class).single();
@@ -72,8 +72,8 @@ class AuditIT extends IntegrationTest {
 
     @Test
     void aRejectedCommandLeavesNoAudit() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         long before = count("audit_event");
 
         // Stale version: the command fails, so nothing is recorded.
@@ -135,8 +135,8 @@ class AuditIT extends IntegrationTest {
 
     @Test
     void recordsAttributionSourceAndCorrelation() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
 
         mockMvc.perform(put("/v1/iam/workers/" + workerId + "/permissions")
                         .header("Authorization", bearer(owner))
@@ -170,22 +170,22 @@ class AuditIT extends IntegrationTest {
     }
 
     @Test
-    void inviteAndAcceptAreAuditedWithoutTheTokenOrFullMobile() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
-        String token = iam.lastToken(WORKER_MOBILE);
+    void inviteAndAcceptAreAuditedWithoutTheTokenOrFullEmail() throws Exception {
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
+        String token = iam.lastToken(WORKER_EMAIL);
 
         String history = history(owner, "?resourceType=invitation").toString();
-        assertThat(history).contains("iam.invitation.create", "iam.invitation.accept", "+91******0001")
-                .doesNotContain(token).doesNotContain(WORKER_MOBILE);
+        assertThat(history).contains("iam.invitation.create", "iam.invitation.accept", "w***@example.test")
+                .doesNotContain(token).doesNotContain(WORKER_EMAIL);
     }
 
     // --- M02.S02 read -------------------------------------------------------------------------
 
     @Test
     void ownerSeesEditsAndPermissionChangesNewestFirst() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         replacePermissions(workerId, "[\"ORDER_READ\"]", 0).andExpect(status().isOk());
 
         JsonNode page = history(owner, "");
@@ -202,8 +202,8 @@ class AuditIT extends IntegrationTest {
 
     @Test
     void workersWithoutAuditReadCannotReadHistory() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         replacePermissions(workerId, "[\"ORDER_READ\"]", 0).andExpect(status().isOk());
 
         iam.getScoped(worker, businessId, "/v1/audit-events")
@@ -228,8 +228,8 @@ class AuditIT extends IntegrationTest {
 
     @Test
     void filtersByResourceAndTime() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         replacePermissions(workerId, "[\"ORDER_READ\"]", 0).andExpect(status().isOk());
 
         assertThat(history(owner, "?resourceType=business").get("totalElements").asLong()).isEqualTo(1);
@@ -246,8 +246,8 @@ class AuditIT extends IntegrationTest {
 
     @Test
     void paginates() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
 
         JsonNode page = history(owner, "?size=2&page=1");
         assertThat(page.get("totalElements").asLong()).isEqualTo(3);

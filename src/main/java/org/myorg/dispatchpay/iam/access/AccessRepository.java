@@ -45,6 +45,13 @@ class AccessRepository {
                 .list();
     }
 
+    boolean hasMobile(UUID userId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM user_account WHERE id = :userId AND mobile IS NOT NULL)")
+                .param("userId", userId)
+                .query(Boolean.class)
+                .single();
+    }
+
     Optional<MembershipRow> findMembership(UUID userId, UUID businessId) {
         return jdbc.sql(MEMBERSHIP_SELECT + " AND b.id = :businessId")
                 .param("userId", userId)

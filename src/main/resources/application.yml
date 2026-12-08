@@ -23,6 +23,18 @@ spring:
     locations: classpath:db/migration
   jackson:
     time-zone: UTC
+  # SMTP used when dispatchpay.email.delivery is smtp (any provider: SES, SendGrid, Gmail, ...).
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 
 server:
   shutdown: graceful
@@ -32,6 +44,10 @@ server:
 
 # Only health (with liveness/readiness probes) is exposed; everything else is off.
 management:
+  # An unreachable mail server must not mark the API unhealthy.
+  health:
+    mail:
+      enabled: false
   endpoints:
     access:
       default: none
@@ -66,29 +82,26 @@ dispatchpay:
       refresh-token-ttl: 30d
       max-lifetime: 90d
       refresh-per-ip: { limit: 60, window: 1h }
+    # Sign-in codes are emailed; the same service can send SMS codes (not used for sign-in).
     otp:
-      enabled: false
       length: 6
       ttl: 5m
       max-attempts: 5
       resend-cooldown: 30s
       pepper: ${OTP_PEPPER}
       limits:
-        request-per-mobile: { limit: 3, window: 15m }
-        request-per-mobile-daily: { limit: 10, window: 24h }
+        request-per-recipient: { limit: 3, window: 15m }
+        request-per-recipient-daily: { limit: 10, window: 24h }
         request-per-device: { limit: 10, window: 1h }
         request-per-ip: { limit: 30, window: 1h }
         verify-per-ip: { limit: 60, window: 1h }
-    # Sign-in the app offers (FIREBASE or OTP); both endpoints always work.
-    default-sign-in-method: ${AUTH_DEFAULT_SIGN_IN_METHOD:FIREBASE}
-    firebase:
-      project-id: ${FIREBASE_PROJECT_ID}
-      jwk-set-uri: https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com
-      max-auth-age: 5m
-      sign-in-per-ip: { limit: 60, window: 1h }
+  email:
+    # smtp sends through spring.mail; log (dev profile only) prints emails to the console.
+    delivery: ${EMAIL_DELIVERY:smtp}
+    from: ${EMAIL_FROM:DispatchPay <no-reply@dispatchpay.app>}
   invitation:
     ttl: 7d
-    # Invite links are <link-base-url>/<token>; the owner shares them, the invitee pastes them in the app.
+    # Invite links are <link-base-url>/<token>; they are emailed to the invitee, who opens them in the app.
     link-base-url: ${INVITATION_LINK_BASE_URL}
     # HMAC key deriving each invitation token from its id. Rotating it invalidates every open invite link.
     token-secret: ${INVITATION_TOKEN_SECRET}

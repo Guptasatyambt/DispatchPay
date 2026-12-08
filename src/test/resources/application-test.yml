@@ -4,14 +4,15 @@ dispatchpay:
   outbox:
     max-attempts: 3
     initial-backoff: 1m
+  # Tests capture emails instead (CapturingEmailSender); the dev-only console sender is not loaded.
+  email:
+    delivery: log
   invitation:
     link-base-url: https://dispatchpay.test/invite
     token-secret: test-only-invitation-secret-0123456789abcdef
   auth:
     jwt:
       secret: test-only-jwt-secret-0123456789abcdef
-    firebase:
-      project-id: dispatchpay-test
     otp:
       pepper: test-only-otp-pepper-0123456789abcdef
       limits:

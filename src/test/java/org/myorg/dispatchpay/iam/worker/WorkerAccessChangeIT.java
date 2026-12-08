@@ -35,9 +35,9 @@ import tools.jackson.databind.JsonNode;
  */
 class WorkerAccessChangeIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -47,11 +47,11 @@ class WorkerAccessChangeIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
-        worker = iam.signIn(WORKER_MOBILE);
-        workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        worker = iam.signIn(WORKER_EMAIL);
+        workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
     }
 
     // --- M01.S09 replace permissions ----------------------------------------------------------
@@ -207,14 +207,14 @@ class WorkerAccessChangeIT extends IntegrationTest {
     void suspensionLeavesIdentitySessionsAndOtherBusinessesIntact() throws Exception {
         JsonNode otherOwner = iam.signIn(OTHER_OWNER);
         UUID otherBusiness = iam.createBusiness(otherOwner, "Other Shop");
-        iam.addWorker(otherOwner, otherBusiness, worker, WORKER_MOBILE);
+        iam.addWorker(otherOwner, otherBusiness, worker, WORKER_EMAIL);
 
         suspend(owner, workerId).andExpect(status().isOk());
 
         iam.getScoped(worker, otherBusiness, "/v1/iam/permissions").andExpect(status().isOk());
         mockMvc.perform(get("/v1/iam/me").header("Authorization", bearer(worker)))
                 .andExpect(status().isOk());
-        assertThat(jdbc.sql("SELECT status FROM user_account WHERE mobile = :m").param("m", WORKER_MOBILE)
+        assertThat(jdbc.sql("SELECT status FROM user_account WHERE email = :m").param("m", WORKER_EMAIL)
                 .query(String.class).single()).isEqualTo("ACTIVE");
         assertThat(jdbc.sql("SELECT count(*) FROM auth_session WHERE revoked_at IS NOT NULL")
                 .query(Long.class).single()).isZero();
@@ -241,8 +241,8 @@ class WorkerAccessChangeIT extends IntegrationTest {
 
     @Test
     void workersCannotSuspend() throws Exception {
-        JsonNode colleague = iam.signIn("+919100000002");
-        UUID colleagueId = iam.addWorker(owner, businessId, colleague, "+919100000002");
+        JsonNode colleague = iam.signIn("colleague@example.test");
+        UUID colleagueId = iam.addWorker(owner, businessId, colleague, "colleague@example.test");
 
         suspend(worker, colleagueId)
                 .andExpect(status().isForbidden())
@@ -254,7 +254,7 @@ class WorkerAccessChangeIT extends IntegrationTest {
     void suspensionCannotReachOtherTenantsOrTheOwner() throws Exception {
         JsonNode otherOwner = iam.signIn(OTHER_OWNER);
         UUID otherBusiness = iam.createBusiness(otherOwner, "Other Shop");
-        UUID otherWorker = iam.addWorker(otherOwner, otherBusiness, iam.signIn("+919100000003"), "+919100000003");
+        UUID otherWorker = iam.addWorker(otherOwner, otherBusiness, iam.signIn("worker3@example.test"), "worker3@example.test");
 
         suspend(owner, otherWorker).andExpect(status().isNotFound());
         suspend(owner, ownerMembership(businessId)).andExpect(status().isNotFound());
@@ -314,8 +314,8 @@ class WorkerAccessChangeIT extends IntegrationTest {
 
     @Test
     void workersCannotReactivate() throws Exception {
-        JsonNode colleague = iam.signIn("+919100000002");
-        UUID colleagueId = iam.addWorker(owner, businessId, colleague, "+919100000002");
+        JsonNode colleague = iam.signIn("colleague@example.test");
+        UUID colleagueId = iam.addWorker(owner, businessId, colleague, "colleague@example.test");
         suspend(owner, workerId).andExpect(status().isOk());
 
         // A suspended worker cannot reactivate themselves...

@@ -38,9 +38,9 @@ import tools.jackson.databind.JsonNode;
  */
 class StockIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     @Autowired
     private StockReconciler reconciler;
@@ -59,8 +59,8 @@ class StockIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         ownerMembership = jdbc.sql("SELECT owner_membership_id FROM business WHERE id = :id")
                 .param("id", businessId).query(UUID.class).single();
@@ -321,8 +321,8 @@ class StockIT extends IntegrationTest {
 
     @Test
     void workersNeedTheActionPermissionAndTheGodown() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         inward(owner, newKey(), inwardBody(main, soap, "10")).andExpect(status().isCreated());
         inward(owner, newKey(), inwardBody(shop, soap, "3")).andExpect(status().isCreated());
 

@@ -4,8 +4,9 @@ spring:
   config:
     import: optional:file:.env[.properties]
   datasource:
-    url: ${DB_URL}
+    url: jdbc:postgresql://localhost:${DB_PORT:5432}/${DB_NAME:dispatchpay}
     username: ${DB_USERNAME:dispatchpay}
+    password: ${DB_PASSWORD_dev}
 
 logging:
   level:
@@ -16,13 +17,12 @@ dispatchpay:
     endpoint: http://localhost:${STORAGE_PORT:9000}
     bucket: ${STORAGE_BUCKET:dispatchpay-dev}
     create-bucket: true
+  # Emails (sign-in codes, invite links) are printed to the console unless EMAIL_DELIVERY=smtp.
+  email:
+    delivery: ${EMAIL_DELIVERY:log}
 
 springdoc:
   api-docs:
     enabled: true
   swagger-ui:
     enabled: true
-app:
-  auth:
-    otp:
-      enabled: true

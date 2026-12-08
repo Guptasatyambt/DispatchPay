@@ -33,9 +33,9 @@ import tools.jackson.databind.JsonNode;
  */
 class CustomerIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     private IamClient iam;
     private JsonNode owner;
@@ -44,8 +44,8 @@ class CustomerIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         ownerMembership = jdbc.sql("SELECT owner_membership_id FROM business WHERE id = :id")
                 .param("id", businessId).query(UUID.class).single();
@@ -170,8 +170,8 @@ class CustomerIT extends IntegrationTest {
 
     @Test
     void editsAreAttributedToTheEditor() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"CUSTOMER_READ\",\"CUSTOMER_MANAGE\"]", 0);
         UUID customer = id(create(owner, businessId, "{\"name\":\"Gupta Kirana\"}"));
 
@@ -255,8 +255,8 @@ class CustomerIT extends IntegrationTest {
 
     @Test
     void workersNeedCustomerPermissions() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         UUID customer = id(create(owner, businessId, "{\"name\":\"Gupta Kirana\"}"));
 
         iam.getScoped(worker, businessId, "/v1/customers").andExpect(status().isForbidden());
@@ -273,8 +273,8 @@ class CustomerIT extends IntegrationTest {
 
     @Test
     void receivablesFieldsNeedTheirOwnPermission() throws Exception {
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         UUID customer = id(create(owner, businessId, "{\"name\":\"Gupta Kirana\",\"paymentTermsDays\":30,"
                 + "\"creditLimit\":5000000}"));
         grant(workerId, "[\"CUSTOMER_READ\",\"CUSTOMER_MANAGE\"]", 0);

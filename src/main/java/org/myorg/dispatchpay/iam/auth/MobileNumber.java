@@ -6,7 +6,7 @@ import org.myorg.dispatchpay.platform.error.ApiException;
 import org.myorg.dispatchpay.platform.error.ErrorCode;
 
 /** Indian mobile number normalized to E.164 ({@code +91XXXXXXXXXX}). */
-public record MobileNumber(String e164) {
+public record MobileNumber(String e164) implements OtpRecipient {
 
     private static final Pattern SEPARATORS = Pattern.compile("[\\s()-]");
     private static final Pattern NATIONAL = Pattern.compile("[6-9]\\d{9}");
@@ -33,7 +33,18 @@ public record MobileNumber(String e164) {
         return new MobileNumber("+91" + digits);
     }
 
+    @Override
+    public Channel channel() {
+        return Channel.SMS;
+    }
+
+    @Override
+    public String value() {
+        return e164;
+    }
+
     /** Safe for logs: {@code +91******3210}. */
+    @Override
     public String masked() {
         return e164.substring(0, 3) + "******" + e164.substring(e164.length() - 4);
     }

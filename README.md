@@ -5,7 +5,7 @@ Spring Boot 4 / Java 21 modular monolith (Step 1 of the development plan).
 ## Run locally
 
 ```sh
-cp .env.example .env          # set DB_PASSWORD, STORAGE_ACCESS_KEY, STORAGE_SECRET_KEY
+cp .env.example .env          # set DB_PASSWORD, DB_PASSWORD_dev, STORAGE_ACCESS_KEY, STORAGE_SECRET_KEY
 docker compose up -d          # PostgreSQL 17 + MinIO (S3-compatible object storage)
 ./gradlew bootRun             # dev profile is the default; reads .env
 ```
@@ -27,29 +27,38 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 | Profile   | Purpose                                   | Configuration source                         |
 |-----------|-------------------------------------------|----------------------------------------------|
 | `dev`     | Local development (default)               | `.env` (git-ignored) + `application-dev.yml` |
-| `staging` | Shared environment                        | Environment variables only: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_PEPPER`, `INVITATION_TOKEN_SECRET`, `INVITATION_LINK_BASE_URL`, `FIREBASE_PROJECT_ID`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (optional `AUTH_DEFAULT_SIGN_IN_METHOD`, `STORAGE_REGION`, `STORAGE_PUBLIC_ENDPOINT`); probes on `MANAGEMENT_PORT` (8081). The bucket must already exist |
+| `staging` | Shared environment                        | Environment variables only: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OTP_PEPPER`, `INVITATION_TOKEN_SECRET`, `INVITATION_LINK_BASE_URL`, `MAIL_HOST`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (optional `MAIL_PORT`, `EMAIL_FROM`, `STORAGE_REGION`, `STORAGE_PUBLIC_ENDPOINT`); probes on `MANAGEMENT_PORT` (8081). The bucket must already exist |
 | `test`    | Automated tests                           | Testcontainers (PostgreSQL, MinIO)           |
 
 ## Authentication (M01.S01–S03)
 
+Sign-up and sign-in are one flow: a code sent to the email. Email is the account identity.
+
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/auth/otp/request` `{mobile, deviceId?}` | Always `202` with a generic body for any valid Indian mobile; `429` + `Retry-After` when limited |
-| `POST /v1/auth/otp/verify` `{mobile, code, deviceId?, deviceName?}` | Creates the account on first sign-in, opens a device session, returns tokens |
-| `POST /v1/auth/firebase` `{idToken, deviceId?, deviceName?}` | Exchanges a Firebase Phone Auth ID token for our tokens; same account per mobile as OTP sign-in |
-| `GET /v1/auth/config` | Anonymous; `{defaultSignInMethod}` (`FIREBASE` or `OTP`) tells the app which sign-in to offer |
+| `POST /v1/auth/otp/request` `{email, deviceId?}` | Emails a sign-in code. Always `202` with a generic body for any valid email; `429` + `Retry-After` when limited |
+| `POST /v1/auth/otp/verify` `{email, code, deviceId?, deviceName?}` | Creates the account on first sign-in (sign-up), opens a device session, returns tokens |
 | `POST /v1/auth/token/refresh` `{refreshToken}` | Rotates the refresh token; reusing an old one revokes the session |
 | `POST /v1/sessions/revoke` `{scope, sessionId?}` | Authenticated sign-out: `CURRENT` (this device), `SESSION` + `sessionId` (one of your devices; others' are `404`), or `ALL`. Returns `revokedSessionIds`; repeating is a no-op |
 
 - Access token: HS256 JWT, 15 min, claims `sub` (user id) and `sid` (session id) only — no permissions.
 - Every authenticated request checks the token's session in the database, so revoked or expired sessions and disabled accounts get `401` immediately, not after the token expires.
 - Refresh token: opaque 256-bit value, stored as SHA-256, single use, 30-day idle / 90-day absolute session lifetime.
+- Email: trimmed and lower-cased (one account per mailbox); dots and `+tags` are kept as typed.
 - OTP: 6 digits, 5 min, 5 attempts, 30 s resend cooldown, stored as HMAC with `OTP_PEPPER`.
-- Limits (fixed windows in PostgreSQL): 3 / 15 min and 10 / day per mobile, 10 / h per device, 30 / h per IP for requests; 60 / h per IP for verify and refresh.
-- SMS: implement `OtpSender` for the real provider. The `dev` profile prints codes to the console; other profiles fail to start without a sender.
-- Both sign-in methods are always on; `AUTH_DEFAULT_SIGN_IN_METHOD` (default `FIREBASE`) only changes what `/v1/auth/config` reports.
-- Firebase: the app signs in with Firebase Phone Auth and sends `currentUser.getIdToken()`. The backend checks the RS256 signature against Google's public keys, `iss`/`aud` for `FIREBASE_PROJECT_ID`, `sign_in_provider = phone`, and that `auth_time` is under 5 min old; the mobile comes only from `phone_number` (Indian numbers only, else `422`). No service account is needed. Bad tokens → `401 INVALID_FIREBASE_TOKEN`; 60 / h per IP. The Firebase uid is stored on `user_account.firebase_uid` and moves to the account that last signed in with it. SMS limits for this path are configured in Firebase (region policy, App Check).
+- Limits (fixed windows in PostgreSQL): 3 / 15 min and 10 / day per email, 10 / h per device, 30 / h per IP for requests; 60 / h per IP for verify and refresh.
+- Delivery: `EMAIL_DELIVERY=smtp` (default) sends through `MAIL_HOST`/`MAIL_PORT`/`MAIL_USERNAME`/`MAIL_PASSWORD` from `EMAIL_FROM`; the `dev` profile defaults to `log`, which prints emails to the console. Other profiles fail to start without SMTP.
+- SMS codes: `OtpService` can still send and check codes for an Indian mobile through `OtpSender` (the `dev` profile prints them), but no endpoint uses it; it is kept for verifying profile mobiles later.
+- Accounts created before email sign-in (mobile only) have no email and cannot sign in.
 - Behind a proxy, set `server.forward-headers-strategy` so IP limits see the real client address.
+
+## Profile mobile
+
+| Endpoint | Purpose |
+|---|---|
+| `PUT /v1/iam/me/mobile` `{mobile}` | Sets or changes the caller's mobile (Indian, stored as E.164). Not verified, not unique. Returns the same body as `GET /v1/iam/me` |
+
+- A mobile is required after sign-up: until one is added, every business-scoped endpoint, `POST /v1/businesses` and `POST /v1/iam/invitations/accept` answer `403 PROFILE_INCOMPLETE`. `/me`, profile update, refresh and sign-out keep working.
 
 ## Businesses (M01.S04)
 
@@ -65,7 +74,7 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/iam/me` | The caller's `userId`, `mobile` and `memberships[]` (`membershipId`, `businessId`, `businessName`, `timezone`, `role` `OWNER`/`WORKER`, `status`), sorted by business name. Suspended memberships are listed so the app can show them; no business needs to be selected |
+| `GET /v1/iam/me` | The caller's `userId`, `email`, `mobile` (null until added), `profileComplete` and `memberships[]` (`membershipId`, `businessId`, `businessName`, `timezone`, `role` `OWNER`/`WORKER`, `status`), sorted by business name. Suspended memberships are listed so the app can show them; no business needs to be selected |
 | `GET /v1/iam/permissions` + `X-Business-Id` | Effective access in the selected business: `role`, sorted `permissions[]` and `godownScope {all, godownIds}` |
 
 - **Tenant selection**: business-scoped endpoints take the business in the `X-Business-Id` header. Declare a `BusinessAccess` controller parameter to resolve it; use `access.require(Permission.X)` / `access.requireOwner()` and `access.requireGodown(id)` (or `access.godownScope().includes(id)`).
@@ -77,24 +86,24 @@ With the `dev` profile, Swagger UI is at http://localhost:8080/swagger-ui.html. 
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/iam/invitations` `{mobile}` + `X-Business-Id` + `Idempotency-Key` | Owner only. Invites a mobile; returns `201` with the invitation `id`, normalized `mobile`, `status: PENDING`, `expiresAt` and `inviteLink`, which the owner copies and sends to the invitee themselves |
-| `POST /v1/iam/invitations/accept` `{token}` + `Idempotency-Key` | `token` is the pasted invite link or just its token. The signed-in user whose mobile was invited joins as an `ACTIVE` worker with no permissions; returns `201` with `membershipId`, `businessId`, `businessName`, `role: WORKER` |
+| `POST /v1/iam/invitations` `{email}` + `X-Business-Id` + `Idempotency-Key` | Owner only. Invites an email and emails the invite link to it; returns `201` with the invitation `id`, normalized `email`, `status: PENDING`, `createdAt` and `expiresAt`. The owner never sees the link |
+| `POST /v1/iam/invitations/accept` `{token}` + `Idempotency-Key` | `token` is the invite link from the email or just its token. The signed-in user whose email was invited (with a mobile on their profile) joins as an `ACTIVE` worker with no permissions; returns `201` with `membershipId`, `businessId`, `businessName`, `role: WORKER` |
 
-- Link: `<INVITATION_LINK_BASE_URL>/<token>`. No SMS is sent. The token is 256-bit, URL-safe and derived as HMAC-SHA256 of the invitation id with `INVITATION_TOKEN_SECRET`; the database keeps only its SHA-256 and the idempotency record stores the response without the link, so a replay rebuilds the same link. Rotating the secret invalidates every open link.
-- The invitation stays bound to the invited mobile: a forwarded link is useless to anyone signed in with another number.
-- Validity: `dispatchpay.invitation.ttl` (7 days).
-- Re-inviting a mobile supersedes its pending invitation, so only the newest token works (one pending invitation per business and mobile, enforced by a partial unique index). Invitations for one business serialize on the business row, which also re-checks ownership.
-- Invite errors: worker → `403 ACCESS_DENIED`; mobile already a member (including the owner) → `409 ALREADY_MEMBER`.
-- Accept errors: unknown token, or a token for another mobile → `404 NOT_FOUND` (indistinguishable); already accepted → `409 INVITATION_ALREADY_USED`; replaced → `410 INVITATION_SUPERSEDED`; expired → `410 INVITATION_EXPIRED`. A retry with the same `Idempotency-Key` replays the original `201`; acceptances of one token serialize on the invitation row.
+- Link: `<INVITATION_LINK_BASE_URL>/<token>`, sent by email after the invitation commits (a delivery failure is logged; invite again to resend). A replay of the create request sends nothing. The token is 256-bit, URL-safe and derived as HMAC-SHA256 of the invitation id with `INVITATION_TOKEN_SECRET`; the database keeps only its SHA-256. Rotating the secret invalidates every open link.
+- The invitation is bound to the invited email: a forwarded link is useless to anyone signed in with another email.
+- Validity: `dispatchpay.invitation.ttl` (7 days). Invitations still pending for a mobile when email sign-in arrived were closed as `SUPERSEDED`.
+- Re-inviting an email supersedes its pending invitation, so only the newest token works (one pending invitation per business and email, enforced by a partial unique index). Invitations for one business serialize on the business row, which also re-checks ownership.
+- Invite errors: worker → `403 ACCESS_DENIED`; email already a member (including the owner) → `409 ALREADY_MEMBER`.
+- Accept errors: no mobile on the profile → `403 PROFILE_INCOMPLETE`; unknown token, or a token for another email → `404 NOT_FOUND` (indistinguishable); already accepted → `409 INVITATION_ALREADY_USED`; replaced → `410 INVITATION_SUPERSEDED`; expired → `410 INVITATION_EXPIRED`. A retry with the same `Idempotency-Key` replays the original `201`; acceptances of one token serialize on the invitation row.
 
 ## Workers (M01.S08)
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/iam/workers?page=&size=` + `X-Business-Id` | Owner only. Paginated non-owner memberships: `membershipId`, `mobile`, `status`, `joinedAt`, oldest first |
+| `GET /v1/iam/workers?page=&size=` + `X-Business-Id` | Owner only. Paginated non-owner memberships: `membershipId`, `email`, `mobile`, `status`, `joinedAt`, oldest first |
 | `GET /v1/iam/workers/{membershipId}` + `X-Business-Id` | Owner only. The same plus `permissions[]` and `godownScope` |
 
-- Only membership facts and the invited mobile are exposed: never the user id, other businesses, sessions or devices.
+- Only membership facts and the worker's email and (unverified) profile mobile are exposed: never the user id, other businesses, sessions or devices.
 - A membership id from another business, the owner's own membership, an unknown or malformed id all return the same `404 NOT_FOUND`. Workers get `403 ACCESS_DENIED`.
 
 ## Worker access changes (M01.S09–S12)
@@ -282,7 +291,7 @@ DispatchPay does not issue invoices (S06 is deferred): they come from the extern
 - A `SYSTEM` actor never carries a membership (checked in code and by `ck_audit_event_actor`); background work names the user who caused it as initiator instead.
 - Membership references are tenant-safe composite keys: an event can only be attributed to members of its own business.
 - `audit_event` is append-only: `UPDATE` and `DELETE` are refused by trigger.
-- Fields whose names contain `token`, `secret`, `password`, `pepper`, `otp` or `hash` are stored as `[REDACTED]`. Invitations record only the masked mobile.
+- Fields whose names contain `token`, `secret`, `password`, `pepper`, `otp` or `hash` are stored as `[REDACTED]`. Invitations record only the masked email.
 - Audited today: `business.create`, `iam.invitation.create`, `iam.invitation.accept`, `iam.worker.permissions.replace`, `iam.worker.godowns.replace`, `iam.worker.suspend`, `iam.worker.reactivate`, `godown.create`, `godown.update`, `product.create`, `product.update`, `product.alias.add`, `product.conversions.replace`, `customer.create`, `customer.update`, `customer.alias.add`, `import.create`, `import.validate`, `import.validation.finish`, `import.commit`, `import.commit.finish`.
 
 **Reading** — `GET /v1/audit-events` + `X-Business-Id`, requires `AUDIT_READ` (the owner holds it; workers only if granted, else `403`). Newest first, paginated (`page`, `size`), optional `resourceType`, `resourceId`, `from` (inclusive) and `to` (exclusive) ISO-8601 instants; invalid filters → `422`. Only the selected business's history is visible, and sensitive fields are redacted again on read.

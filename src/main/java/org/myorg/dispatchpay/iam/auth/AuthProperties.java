@@ -14,8 +14,7 @@ import org.springframework.validation.annotation.Validated;
 
 @Validated
 @ConfigurationProperties("dispatchpay.auth")
-public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session session, @Valid @NotNull Otp otp,
-        @Valid @NotNull Firebase firebase, @NotNull SignInMethod defaultSignInMethod) {
+public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session session, @Valid @NotNull Otp otp) {
 
     /**
      * @param secret HMAC-SHA256 signing key, at least 32 bytes; injected from the environment
@@ -35,7 +34,7 @@ public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session se
 
     /**
      * @param pepper         HMAC key for stored OTP hashes; injected from the environment
-     * @param resendCooldown minimum gap between OTPs for one mobile
+     * @param resendCooldown minimum gap between OTPs for one recipient
      */
     public record Otp(
             @Min(4) @Max(8) int length,
@@ -47,18 +46,12 @@ public record AuthProperties(@Valid @NotNull Jwt jwt, @Valid @NotNull Session se
     }
 
     /**
-     * @param projectId   Firebase project whose ID tokens are accepted (their {@code aud})
-     * @param jwkSetUri   Google's public keys that sign Firebase ID tokens
-     * @param maxAuthAge  how long after the phone sign-in on the device its token may be exchanged
-     * @param signInPerIp exchange attempts allowed per client IP
+     * @param requestPerRecipient      codes per email (or SMS number) in a short window
+     * @param requestPerRecipientDaily codes per email (or SMS number) per day
      */
-    public record Firebase(@NotBlank String projectId, @NotBlank String jwkSetUri, @NotNull Duration maxAuthAge,
-            @Valid @NotNull RateLimitRule signInPerIp) {
-    }
-
     public record Limits(
-            @Valid @NotNull RateLimitRule requestPerMobile,
-            @Valid @NotNull RateLimitRule requestPerMobileDaily,
+            @Valid @NotNull RateLimitRule requestPerRecipient,
+            @Valid @NotNull RateLimitRule requestPerRecipientDaily,
             @Valid @NotNull RateLimitRule requestPerDevice,
             @Valid @NotNull RateLimitRule requestPerIp,
             @Valid @NotNull RateLimitRule verifyPerIp) {

@@ -20,7 +20,7 @@ class InvitationRepository {
             UUID id,
             UUID businessId,
             String businessName,
-            String mobile,
+            String email,
             String status,
             Instant expiresAt) {
     }
@@ -44,40 +44,40 @@ class InvitationRepository {
                 .optional();
     }
 
-    boolean isMember(UUID businessId, String mobile) {
+    boolean isMember(UUID businessId, String email) {
         return jdbc.sql("""
                         SELECT EXISTS (
                             SELECT 1 FROM business_membership m JOIN user_account u ON u.id = m.user_id
-                            WHERE m.business_id = :businessId AND u.mobile = :mobile)
+                            WHERE m.business_id = :businessId AND u.email = :email)
                         """)
                 .param("businessId", businessId)
-                .param("mobile", mobile)
+                .param("email", email)
                 .query(Boolean.class)
                 .single();
     }
 
-    void supersedePending(UUID businessId, String mobile, Instant now) {
+    void supersedePending(UUID businessId, String email, Instant now) {
         jdbc.sql("""
                         UPDATE worker_invitation SET status = 'SUPERSEDED', closed_at = :now
-                        WHERE business_id = :businessId AND mobile = :mobile AND status = 'PENDING'
+                        WHERE business_id = :businessId AND email = :email AND status = 'PENDING'
                         """)
                 .param("now", Timestamp.from(now))
                 .param("businessId", businessId)
-                .param("mobile", mobile)
+                .param("email", email)
                 .update();
     }
 
-    void insert(UUID id, UUID businessId, String mobile, String tokenHash, UUID invitedByMembershipId,
+    void insert(UUID id, UUID businessId, String email, String tokenHash, UUID invitedByMembershipId,
             Instant now, Instant expiresAt) {
         jdbc.sql("""
                         INSERT INTO worker_invitation
-                            (id, business_id, mobile, token_hash, status, invited_by_membership_id,
+                            (id, business_id, email, token_hash, status, invited_by_membership_id,
                              created_at, expires_at)
-                        VALUES (:id, :businessId, :mobile, :tokenHash, 'PENDING', :invitedBy, :now, :expiresAt)
+                        VALUES (:id, :businessId, :email, :tokenHash, 'PENDING', :invitedBy, :now, :expiresAt)
                         """)
                 .param("id", id)
                 .param("businessId", businessId)
-                .param("mobile", mobile)
+                .param("email", email)
                 .param("tokenHash", tokenHash)
                 .param("invitedBy", invitedByMembershipId)
                 .param("now", Timestamp.from(now))
@@ -88,7 +88,7 @@ class InvitationRepository {
     /** Concurrent acceptances of one token serialize here. */
     Optional<LockedInvitation> lockByTokenHash(String tokenHash) {
         return jdbc.sql("""
-                        SELECT i.id, i.business_id, b.name AS business_name, i.mobile, i.status, i.expires_at
+                        SELECT i.id, i.business_id, b.name AS business_name, i.email, i.status, i.expires_at
                         FROM worker_invitation i
                         JOIN business b ON b.id = i.business_id
                         WHERE i.token_hash = :tokenHash AND b.status = 'ACTIVE'
@@ -99,7 +99,7 @@ class InvitationRepository {
                         rs.getObject("id", UUID.class),
                         rs.getObject("business_id", UUID.class),
                         rs.getString("business_name"),
-                        rs.getString("mobile"),
+                        rs.getString("email"),
                         rs.getString("status"),
                         rs.getTimestamp("expires_at").toInstant()))
                 .optional();

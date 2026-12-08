@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.myorg.dispatchpay.IntegrationTest;
+import org.myorg.dispatchpay.support.IamClient;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -23,9 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** M01.S05 gate: a user with two memberships receives isolated access sets. */
 class AccessIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String OTHER_MOBILE = "+919123456789";
-    private static final String THIRD_MOBILE = "+919000000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String OTHER_EMAIL = "other@example.test";
+    private static final String THIRD_EMAIL = "third@example.test";
 
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -33,8 +34,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void meListsTheCallersOwnMembershipsOnly() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
-        JsonNode other = signIn(OTHER_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
+        JsonNode other = signIn(OTHER_EMAIL);
         UUID owned = createBusiness(user, "Sharma Traders");
         UUID employer = createBusiness(other, "Gupta Distributors");
         UUID workerMembership = addWorker(employer, userId(user));
@@ -43,7 +44,9 @@ class AccessIT extends IntegrationTest {
         JsonNode me = read(mockMvc.perform(get("/v1/iam/me").header("Authorization", bearer(user)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.userId").value(userId(user).toString()))
-                .andExpect(jsonPath("$.mobile").value(OWNER_MOBILE)));
+                .andExpect(jsonPath("$.email").value(OWNER_EMAIL))
+                .andExpect(jsonPath("$.mobile").value("+91" + IamClient.DEFAULT_MOBILE))
+                .andExpect(jsonPath("$.profileComplete").value(true)));
 
         JsonNode memberships = me.get("memberships");
         assertThat(memberships).hasSize(2);
@@ -60,17 +63,66 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void meIsEmptyBeforeJoiningAnyBusiness() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
 
         mockMvc.perform(get("/v1/iam/me").header("Authorization", bearer(user)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.memberships").isEmpty());
     }
 
+    // --- profile mobile -----------------------------------------------------------------------
+
+    @Test
+    void newAccountHasNoMobileAndCannotUseBusinessesUntilOneIsAdded() throws Exception {
+        IamClient iam = new IamClient(mockMvc, emailSender);
+        JsonNode owner = signIn(OTHER_EMAIL);
+        UUID businessId = createBusiness(owner, "Sharma Traders");
+        JsonNode user = iam.signInWithoutMobile(OWNER_EMAIL);
+        addWorker(businessId, userId(user));
+
+        mockMvc.perform(get("/v1/iam/me").header("Authorization", bearer(user)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(OWNER_EMAIL))
+                .andExpect(jsonPath("$.mobile").isEmpty())
+                .andExpect(jsonPath("$.profileComplete").value(false));
+        permissions(user, businessId.toString())
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PROFILE_INCOMPLETE"));
+        mockMvc.perform(post("/v1/businesses")
+                        .header("Authorization", bearer(user))
+                        .header("Idempotency-Key", "key-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"My Shop\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PROFILE_INCOMPLETE"));
+
+        iam.setMobile(user, "+91 98765-11111")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mobile").value("+919876511111"))
+                .andExpect(jsonPath("$.profileComplete").value(true));
+        permissions(user, businessId.toString()).andExpect(status().isOk());
+    }
+
+    @Test
+    void mobileIsValidatedButNeitherVerifiedNorUnique() throws Exception {
+        IamClient iam = new IamClient(mockMvc, emailSender);
+        JsonNode first = iam.signInWithoutMobile(OWNER_EMAIL);
+        JsonNode second = iam.signInWithoutMobile(OTHER_EMAIL);
+
+        iam.setMobile(first, "12345").andExpect(status().isUnprocessableContent());
+        iam.setMobile(first, "9876511111").andExpect(status().isOk());
+        iam.setMobile(second, "9876511111").andExpect(status().isOk());
+        iam.setMobile(first, "9123456789")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mobile").value("+919123456789"));
+        assertThat(otpSender.sends()).isZero();
+        assertThat(emailSender.sends()).isEqualTo(2);
+    }
+
     @Test
     void meShowsSuspendedMemberships() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         suspend(addWorker(businessId, userId(worker)));
 
@@ -83,7 +135,7 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void ownerHoldsTheWholeCatalogAndEveryGodown() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
 
         JsonNode access = read(permissions(owner, businessId.toString())
@@ -99,8 +151,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void workerHoldsExactlyTheirGrants() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         UUID membership = addWorker(businessId, userId(worker));
         grant(businessId, membership, Permission.ORDER_READ, Permission.ORDER_CREATE);
@@ -117,8 +169,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void workerWithoutGrantsIsDeniedEverything() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         addWorker(businessId, userId(worker));
 
@@ -129,9 +181,9 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void aUserWithTwoMembershipsReceivesIsolatedAccessSets() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
-        JsonNode firstOwner = signIn(OTHER_MOBILE);
-        JsonNode secondOwner = signIn(THIRD_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
+        JsonNode firstOwner = signIn(OTHER_EMAIL);
+        JsonNode secondOwner = signIn(THIRD_EMAIL);
         UUID first = createBusiness(firstOwner, "First Shop");
         UUID second = createBusiness(secondOwner, "Second Shop");
         UUID inFirst = addWorker(first, userId(user));
@@ -146,8 +198,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void ownershipOfOneBusinessGrantsNothingInAnother() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
-        JsonNode other = signIn(OTHER_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
+        JsonNode other = signIn(OTHER_EMAIL);
         UUID owned = createBusiness(user, "Own Shop");
         UUID employer = createBusiness(other, "Employer");
         UUID membership = addWorker(employer, userId(user));
@@ -164,9 +216,9 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void anotherWorkersGrantsDoNotLeak() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
-        JsonNode colleague = signIn(THIRD_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
+        JsonNode colleague = signIn(THIRD_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         UUID workerMembership = addWorker(businessId, userId(worker));
         UUID colleagueMembership = addWorker(businessId, userId(colleague));
@@ -178,8 +230,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void revokedGrantsDisappearImmediately() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         UUID membership = addWorker(businessId, userId(worker));
         grant(businessId, membership, Permission.ORDER_READ, Permission.ORDER_CONFIRM);
@@ -193,8 +245,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void unknownStoredPermissionCodesAreIgnored() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         UUID membership = addWorker(businessId, userId(worker));
         grant(businessId, membership, Permission.ORDER_READ);
@@ -205,9 +257,9 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void aGrantCannotPointAtAnotherBusinessesMembership() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode other = signIn(OTHER_MOBILE);
-        JsonNode worker = signIn(THIRD_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode other = signIn(OTHER_EMAIL);
+        JsonNode worker = signIn(THIRD_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         UUID foreign = createBusiness(other, "Other Shop");
         UUID membership = addWorker(businessId, userId(worker));
@@ -218,8 +270,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void foreignAndUnknownBusinessesAreIndistinguishable() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
-        JsonNode other = signIn(OTHER_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
+        JsonNode other = signIn(OTHER_EMAIL);
         UUID foreign = createBusiness(other, "Not Yours");
 
         String foreignBody = permissions(user, foreign.toString())
@@ -237,8 +289,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void suspendedMembershipIsDenied() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
-        JsonNode worker = signIn(OTHER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
+        JsonNode worker = signIn(OTHER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         UUID membership = addWorker(businessId, userId(worker));
         grant(businessId, membership, Permission.ORDER_READ);
@@ -251,8 +303,8 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void suspensionInOneBusinessLeavesOthersAccessible() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
-        JsonNode other = signIn(OTHER_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
+        JsonNode other = signIn(OTHER_EMAIL);
         UUID owned = createBusiness(user, "Own Shop");
         UUID employer = createBusiness(other, "Employer");
         suspend(addWorker(employer, userId(user)));
@@ -263,7 +315,7 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void requiresASelectedBusiness() throws Exception {
-        JsonNode user = signIn(OWNER_MOBILE);
+        JsonNode user = signIn(OWNER_EMAIL);
 
         mockMvc.perform(get("/v1/iam/permissions").header("Authorization", bearer(user)))
                 .andExpect(status().isUnprocessableContent())
@@ -285,7 +337,7 @@ class AccessIT extends IntegrationTest {
 
     @Test
     void revokedSessionLosesAccess() throws Exception {
-        JsonNode owner = signIn(OWNER_MOBILE);
+        JsonNode owner = signIn(OWNER_EMAIL);
         UUID businessId = createBusiness(owner, "Sharma Traders");
         mockMvc.perform(post("/v1/sessions/revoke")
                         .header("Authorization", bearer(owner))
@@ -303,13 +355,9 @@ class AccessIT extends IntegrationTest {
         return mockMvc.perform(request.header(BusinessAccess.HEADER, businessId));
     }
 
-    private JsonNode signIn(String mobile) throws Exception {
-        mockMvc.perform(post("/v1/auth/otp/request")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"mobile\":\"" + mobile + "\"}"));
-        return read(mockMvc.perform(post("/v1/auth/otp/verify")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"mobile\":\"" + mobile + "\",\"code\":\"" + otpSender.lastCode(mobile) + "\"}")));
+    /** Signs up by email and adds the profile mobile, as every business user must. */
+    private JsonNode signIn(String email) throws Exception {
+        return new IamClient(mockMvc, emailSender).signIn(email);
     }
 
     private UUID createBusiness(JsonNode owner, String name) throws Exception {

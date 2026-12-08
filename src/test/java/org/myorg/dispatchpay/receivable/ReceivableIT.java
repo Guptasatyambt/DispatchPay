@@ -35,9 +35,9 @@ import tools.jackson.databind.JsonNode;
  */
 class ReceivableIT extends IntegrationTest {
 
-    private static final String OWNER_MOBILE = "+919876543210";
-    private static final String WORKER_MOBILE = "+919100000001";
-    private static final String OTHER_OWNER = "+919200000001";
+    private static final String OWNER_EMAIL = "owner@example.test";
+    private static final String WORKER_EMAIL = "worker@example.test";
+    private static final String OTHER_OWNER = "other-owner@example.test";
 
     @Autowired
     private OutboxPublisher publisher;
@@ -50,8 +50,8 @@ class ReceivableIT extends IntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        iam = new IamClient(mockMvc, otpSender);
-        owner = iam.signIn(OWNER_MOBILE);
+        iam = new IamClient(mockMvc, emailSender);
+        owner = iam.signIn(OWNER_EMAIL);
         businessId = iam.createBusiness(owner, "Sharma Traders");
         main = create("/v1/godowns", "{\"name\":\"Main Godown\"}");
         soap = create("/v1/products", "{\"sku\":\"SOAP-01\",\"name\":\"Lux Soap\",\"baseUnit\":\"PCS\",\"price\":1000}");
@@ -95,8 +95,8 @@ class ReceivableIT extends IntegrationTest {
         assertThat(count("customer")).isEqualTo(2);
 
         // Giving one needs INVOICE_MANAGE, not just CUSTOMER_MANAGE.
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"CUSTOMER_MANAGE\",\"CUSTOMER_READ\"]", 0);
         postAs(worker, "/v1/customers", "{\"username\":\"gopal\",\"name\":\"Gopal\",\"openingBalance\":{\"amount\":5,"
                 + "\"asOfDate\":\"2026-10-31\"}}").andExpect(status().isForbidden());
@@ -211,8 +211,8 @@ class ReceivableIT extends IntegrationTest {
         UUID ram = create("/v1/customers", "{\"username\":\"ram-stores\",\"name\":\"Ram Stores\"}");
         UUID invoice = invoice(ram, "INV-1", "2026-11-10", 10000);
 
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         grant(workerId, "[\"RECEIVABLE_ADJUST\",\"INVOICE_READ\"]", 0);
 
         JsonNode tds = iam.read(postAs(worker, "/v1/receivable-adjustments", "{\"invoiceId\":\"" + invoice
@@ -328,8 +328,8 @@ class ReceivableIT extends IntegrationTest {
         UUID ram = create("/v1/customers", "{\"username\":\"ram-stores\",\"name\":\"Ram Stores\"}");
         UUID invoice = invoice(ram, "INV-1", "2026-11-10", 1000);
 
-        JsonNode worker = iam.signIn(WORKER_MOBILE);
-        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_MOBILE);
+        JsonNode worker = iam.signIn(WORKER_EMAIL);
+        UUID workerId = iam.addWorker(owner, businessId, worker, WORKER_EMAIL);
         iam.getScoped(worker, businessId, "/v1/invoices").andExpect(status().isForbidden());
         iam.getScoped(worker, businessId, "/v1/customers/" + ram + "/statement").andExpect(status().isForbidden());
         postAs(worker, "/v1/credit-notes", "{\"customerId\":\"" + ram + "\",\"reason\":\"SCHEME\",\"amount\":1}")
