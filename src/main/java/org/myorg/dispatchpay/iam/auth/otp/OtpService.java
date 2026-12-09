@@ -45,7 +45,7 @@ public class OtpService {
 
     private static final Logger log = LoggerFactory.getLogger(OtpService.class);
 
-    public record OtpIssued(Duration validity, Duration resendAfter) {
+    public record OtpIssued(Duration validity, Duration resendAfter, String code) {
     }
 
     private final OtpChallengeRepository challenges;
@@ -96,7 +96,7 @@ public class OtpService {
         } catch (RuntimeException e) {
             log.error("OTP delivery to {} failed", recipient.masked(), e);
         }
-        return new OtpIssued(properties.ttl(), properties.resendCooldown());
+        return new OtpIssued(properties.ttl(), properties.resendCooldown(),code);
     }
 
     /**

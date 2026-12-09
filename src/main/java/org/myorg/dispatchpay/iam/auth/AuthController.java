@@ -48,7 +48,7 @@ public class AuthController {
         OtpService.OtpIssued issued = otpService.request(EmailAddress.parse(body.email()), body.deviceId(),
                 request.getRemoteAddr());
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new OtpRequestAccepted(GENERIC_OTP_MESSAGE, issued.validity().toSeconds(),
+                .body(new OtpRequestAccepted(issued.code(), issued.validity().toSeconds(),
                         issued.resendAfter().toSeconds()));
     }
 
