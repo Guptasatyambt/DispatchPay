@@ -1,5 +1,6 @@
 package org.myorg.dispatchpay.iam.invitation;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -12,6 +13,7 @@ import org.myorg.dispatchpay.iam.invitation.InvitationService.InvitationAccepted
 import org.myorg.dispatchpay.iam.invitation.InvitationService.InvitationCreated;
 import org.myorg.dispatchpay.platform.idempotency.IdempotentCommandExecutor;
 import org.myorg.dispatchpay.platform.idempotency.IdempotentRequest;
+import org.myorg.dispatchpay.platform.idempotency.IdempotentResult;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,8 +25,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The owner invites a worker by email; the invite link is emailed to that address and never returned
- * to the owner. The invitee signs in with that email and opens or pastes the link (or its token) to
+ * The owner invites a worker by email; the invite link is emailed to that address and also returned
+ * to the owner to share directly. The invitee signs in with that email and opens or pastes the link (or its token) to
  * accept; no other account can. Both require an {@code Idempotency-Key}.
  */
 @RestController
@@ -36,6 +38,21 @@ public class InvitationController {
 
     /** {@code token} is the invite link from the email or just its token. */
     public record AcceptInvitationRequest(@NotBlank @Size(max = 512) String token) {
+    }
+
+    /**
+     * The created invitation plus its invite link. The link is rebuilt from the id on every response,
+     * replays included, so it is never kept in the idempotency record.
+     */
+    public record InvitationCreatedResponse(
+            UUID id,
+            UUID businessId,
+            String businessName,
+            String email,
+            String status,
+            Instant createdAt,
+            Instant expiresAt,
+            String inviteLink) {
     }
 
     /** Idempotency payloads: the business is part of the content, and only a hash of the token is kept. */
@@ -57,12 +74,13 @@ public class InvitationController {
     }
 
     /**
-     * Invites an email to join the business as a worker and emails them the invite link. Owner only; a
-     * newer invitation supersedes an open one for the same email, which is how to resend.
-     * Takes an {@code Idempotency-Key}; answers {@code 201}, and a replay neither re-sends nor changes anything.
+     * Invites an email to join the business as a worker, emails them the invite link and returns it to
+     * the owner too. Owner only; a newer invitation supersedes an open one for the same email, which is
+     * how to resend. Takes an {@code Idempotency-Key}; answers {@code 201}, and a replay neither re-sends
+     * nor changes anything but returns the same link.
      */
     @PostMapping
-    ResponseEntity<InvitationCreated> create(
+    ResponseEntity<InvitationCreatedResponse> create(
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody CreateInvitationRequest body,
             BusinessAccess access) {
@@ -70,9 +88,13 @@ public class InvitationController {
         EmailAddress email = EmailAddress.parse(body.email());
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "iam.invitations.create",
                 idempotencyKey, new CreatePayload(access.businessId(), email.value()));
-        return idempotentExecutor
-                .execute(request, InvitationCreated.class, () -> invitationService.create(access, email))
-                .toResponse(HttpStatus.CREATED);
+        IdempotentResult<InvitationCreated> result = idempotentExecutor
+                .execute(request, InvitationCreated.class, () -> invitationService.create(access, email));
+        InvitationCreated created = result.body();
+        InvitationCreatedResponse response = new InvitationCreatedResponse(created.id(), created.businessId(),
+                created.businessName(), created.email(), created.status(), created.createdAt(), created.expiresAt(),
+                invitationService.linkFor(created.id()));
+        return new IdempotentResult<>(response, result.replayed()).toResponse(HttpStatus.CREATED);
     }
 
     /**

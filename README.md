@@ -86,10 +86,10 @@ Sign-up and sign-in are one flow: a code sent to the email. Email is the account
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/iam/invitations` `{email}` + `X-Business-Id` + `Idempotency-Key` | Owner only. Invites an email and emails the invite link to it; returns `201` with the invitation `id`, normalized `email`, `status: PENDING`, `createdAt` and `expiresAt`. The owner never sees the link |
+| `POST /v1/iam/invitations` `{email}` + `X-Business-Id` + `Idempotency-Key` | Owner only. Invites an email and emails the invite link to it; returns `201` with the invitation `id`, normalized `email`, `status: PENDING`, `createdAt`, `expiresAt` and the same `inviteLink`, so the owner can also share it directly |
 | `POST /v1/iam/invitations/accept` `{token}` + `Idempotency-Key` | `token` is the invite link from the email or just its token. The signed-in user whose email was invited (with a mobile on their profile) joins as an `ACTIVE` worker with no permissions; returns `201` with `membershipId`, `businessId`, `businessName`, `role: WORKER` |
 
-- Link: `<INVITATION_LINK_BASE_URL>/<token>`, sent by email after the invitation commits (a delivery failure is logged; invite again to resend). A replay of the create request sends nothing. The token is 256-bit, URL-safe and derived as HMAC-SHA256 of the invitation id with `INVITATION_TOKEN_SECRET`; the database keeps only its SHA-256. Rotating the secret invalidates every open link.
+- Link: `<INVITATION_LINK_BASE_URL>/<token>`, sent by email after the invitation commits (a delivery failure is logged; invite again to resend). A replay of the create request sends nothing but returns the same `inviteLink`, which is rebuilt from the id and never stored (not even in the idempotency record). The token is 256-bit, URL-safe and derived as HMAC-SHA256 of the invitation id with `INVITATION_TOKEN_SECRET`; the database keeps only its SHA-256. Rotating the secret invalidates every open link.
 - The invitation is bound to the invited email: a forwarded link is useless to anyone signed in with another email.
 - Validity: `dispatchpay.invitation.ttl` (7 days). Invitations still pending for a mobile when email sign-in arrived were closed as `SUPERSEDED`.
 - Re-inviting an email supersedes its pending invitation, so only the newest token works (one pending invitation per business and email, enforced by a partial unique index). Invitations for one business serialize on the business row, which also re-checks ownership.

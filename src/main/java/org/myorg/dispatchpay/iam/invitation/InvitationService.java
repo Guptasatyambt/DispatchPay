@@ -41,8 +41,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * Owner-issued, email-bound, single-use worker invitations. The invite link is emailed to the
- * invitee and never shown to the owner; only the account signed in with that email can accept it,
- * so a forwarded link is useless to anyone else. Its token is an HMAC of the invitation id under a
+ * invitee and also returned to the owner to share; only the account signed in with that email can
+ * accept it, so a forwarded link is useless to anyone else. Its token is an HMAC of the invitation id under a
  * server-side secret, so the database keeps only its SHA-256.
  */
 @Service
@@ -90,8 +90,8 @@ public class InvitationService {
         this.clock = clock;
     }
 
-    /** The link emailed to the invitee. Must never be logged, stored or returned to the owner. */
-    String linkFor(UUID invitationId) {
+    /** The invite link, emailed to the invitee and returned to the owner. Must never be logged or stored. */
+    public String linkFor(UUID invitationId) {
         String base = properties.linkBaseUrl();
         return (base.endsWith("/") ? base : base + "/") + tokenFor(invitationId);
     }

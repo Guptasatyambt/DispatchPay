@@ -50,25 +50,25 @@ class InvitationIT extends IntegrationTest {
     // --- M01.S06 invite -----------------------------------------------------------------------
 
     @Test
-    void ownerInvitesAnEmailThatAloneReceivesTheLinkWhoseTokenIsNeverStored() throws Exception {
+    void ownerInvitesAnEmailThatIsSentTheLinkAlsoReturnedToTheOwnerButNeverStored() throws Exception {
         JsonNode created = iam.read(iam.invite(owner, businessId, " Worker@Example.TEST ", newKey())
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.businessId").value(businessId.toString()))
                 .andExpect(jsonPath("$.businessName").value("Sharma Traders"))
                 .andExpect(jsonPath("$.email").value(WORKER_EMAIL))
                 .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.token").doesNotExist())
-                .andExpect(jsonPath("$.inviteLink").doesNotExist()));
+                .andExpect(jsonPath("$.token").doesNotExist()));
 
         Instant createdAt = Instant.parse(created.get("createdAt").asString());
         assertThat(Instant.parse(created.get("expiresAt").asString())).isEqualTo(createdAt.plus(Duration.ofDays(7)));
         assertThat(emailSender.messagesTo(WORKER_EMAIL)).singleElement()
                 .satisfies(mail -> assertThat(mail.subject()).contains("Sharma Traders"));
-        assertThat(emailSender.lastLink(OWNER_EMAIL)).as("the owner never gets the link").isNull();
+        assertThat(emailSender.lastLink(OWNER_EMAIL)).as("the owner is not emailed the link").isNull();
         String token = iam.lastToken(WORKER_EMAIL);
         assertThat(token).hasSizeGreaterThanOrEqualTo(43);
         assertThat(iam.lastLink(WORKER_EMAIL)).isEqualTo("https://dispatchpay.test/invite/" + token);
-        assertThat(created.toString()).doesNotContain(token);
+        assertThat(created.get("inviteLink").asString()).as("the owner gets the emailed link")
+                .isEqualTo(iam.lastLink(WORKER_EMAIL));
         String stored = jdbc.sql("SELECT token_hash FROM worker_invitation").query(String.class).single();
         assertThat(stored).isEqualTo(InvitationService.sha256(token)).doesNotContain(token);
         assertThat(jdbc.sql("""
@@ -124,6 +124,7 @@ class InvitationIT extends IntegrationTest {
                 .andExpect(header().string("Idempotency-Replayed", "true")));
 
         assertThat(second.get("id")).isEqualTo(first.get("id"));
+        assertThat(second.get("inviteLink")).isEqualTo(first.get("inviteLink"));
         assertThat(count("worker_invitation")).isEqualTo(1);
         assertThat(emailSender.messagesTo(WORKER_EMAIL)).hasSize(1);
 
