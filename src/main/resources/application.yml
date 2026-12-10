@@ -133,6 +133,15 @@ dispatchpay:
     path-style-access: true
     # Only local stacks create the bucket; real environments provision it.
     create-bucket: false
+  # Payment proofs (M09.S02): screenshots and bank PDFs attached to payment claims.
+  payment-proofs:
+    max-file-size: 5MB
+    max-per-claim: 5
+    upload-url-ttl: 15m
+    download-url-ttl: 5m
+    # Uploads never completed are purged this long after they were started.
+    abandon-after: 24h
+    cleanup-interval: 1h
   imports:
     max-file-size: 2MB
     max-rows: 5000

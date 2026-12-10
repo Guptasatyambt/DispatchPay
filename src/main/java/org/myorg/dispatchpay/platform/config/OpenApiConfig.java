@@ -39,7 +39,7 @@ import org.springframework.web.method.HandlerMethod;
 import tools.jackson.databind.JsonNode;
 
 /**
- * OpenAPI description of the HTTP API, one group per module (M01–M08) plus {@code all}; M00's
+ * OpenAPI description of the HTTP API, one group per module (M01–M09) plus {@code all}; M00's
  * cross-cutting conventions are in the API description and shared components. Served at
  * {@code /v3/api-docs[/{group}]} and {@code /swagger-ui.html} only where
  * {@code springdoc.api-docs.enabled} is true.
@@ -74,13 +74,17 @@ class OpenApiConfig {
             "Dispatches, confirmation, reversal, cancellation, settings and two-step returns.");
     private static final ApiModule M08 = new ApiModule("m08-receivables", "M08 Invoices & receivables",
             "Invoices, dispatch links, statements, opening balances, credit notes and adjustments.");
+    private static final ApiModule M09 = new ApiModule("m09-payments", "M09 Payment evidence & receipts",
+            "Payment claims and their proof files. Evidence never changes what a customer owes.");
 
-    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08);
+    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09);
 
     /** Top-level package under {@code org.myorg.dispatchpay} → module. */
-    private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.of(
-            "iam", M01, "audit", M02, "godown", M03, "catalog", M03, "customer", M03,
-            "imports", M04, "stock", M05, "order", M06, "dispatch", M07, "receivable", M08);
+    private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.ofEntries(
+            Map.entry("iam", M01), Map.entry("audit", M02), Map.entry("godown", M03), Map.entry("catalog", M03),
+            Map.entry("customer", M03), Map.entry("imports", M04), Map.entry("stock", M05),
+            Map.entry("order", M06), Map.entry("dispatch", M07), Map.entry("receivable", M08),
+            Map.entry("payment", M09));
 
     /** Controllers that live outside their module's package. */
     private static final Map<String, ApiModule> MODULE_BY_CONTROLLER = Map.of(
@@ -125,7 +129,7 @@ class OpenApiConfig {
 
     @Bean
     GroupedOpenApi allApis() {
-        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M08)")
+        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M09)")
                 .pathsToMatch("/v1/**").build();
     }
 
@@ -167,6 +171,11 @@ class OpenApiConfig {
     @Bean
     GroupedOpenApi m08Apis() {
         return group(M08);
+    }
+
+    @Bean
+    GroupedOpenApi m09Apis() {
+        return group(M09);
     }
 
     /**

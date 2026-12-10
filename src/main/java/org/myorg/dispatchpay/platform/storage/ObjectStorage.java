@@ -34,6 +34,9 @@ public interface ObjectStorage {
 
     void write(String key, byte[] content, String contentType);
 
+    /** Deletes {@code key}; deleting an object that does not exist succeeds. */
+    void delete(String key);
+
     /** Whether the bucket is reachable, for readiness. */
     boolean isAvailable();
 }

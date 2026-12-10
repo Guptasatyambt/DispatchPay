@@ -44,7 +44,7 @@ public abstract class IntegrationTest {
                 TRUNCATE idempotency_record, outbox_event, processed_event, rate_limit_bucket,
                          otp_challenge, refresh_token, auth_session, audit_event, worker_invitation,
                          membership_permission, membership_godown, godown, product_unit_conversion,
-                         payment_claim_invoice, payment_claim, payment_number,
+                         payment_proof, payment_claim_invoice, payment_claim, payment_number,
                          receivable_adjustment, credit_note, receivable_number, invoice_dispatch_link,
                          invoice_charge, invoice, sales_return_line, sales_return, sales_return_number,
                          dispatch_reversal_line, dispatch_reversal, dispatch_number, dispatch_line, dispatch,

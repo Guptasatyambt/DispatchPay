@@ -109,6 +109,11 @@ class S3ObjectStorage implements ObjectStorage {
     }
 
     @Override
+    public void delete(String key) {
+        client.deleteObject(request -> request.bucket(bucket).key(key));
+    }
+
+    @Override
     public boolean isAvailable() {
         try {
             client.headBucket(request -> request.bucket(bucket));

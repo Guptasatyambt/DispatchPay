@@ -28,6 +28,8 @@ import org.myorg.dispatchpay.payment.PaymentClaimRepository.ClaimRow;
 import org.myorg.dispatchpay.payment.PaymentClaimRepository.InvoiceRef;
 import org.myorg.dispatchpay.payment.PaymentClaimRepository.NewClaim;
 import org.myorg.dispatchpay.payment.PaymentClaimRepository.Position;
+import org.myorg.dispatchpay.payment.PaymentProofRepository.ProofRow;
+import org.myorg.dispatchpay.payment.PaymentProofService.ProofView;
 import org.myorg.dispatchpay.platform.error.ApiException;
 import org.myorg.dispatchpay.platform.error.ErrorCode;
 import org.myorg.dispatchpay.platform.pagination.CursorPage;
@@ -82,7 +84,11 @@ public class PaymentClaimService {
     public record ClaimInvoiceView(UUID invoiceId, String invoiceNumber, Long amount) {
     }
 
-    /** A claim; {@code amount} in paise. It never counts toward what the customer owes. */
+    /**
+     * A claim; {@code amount} in paise. It never counts toward what the customer owes.
+     *
+     * @param proofs its proof files, oldest first; expired uploads left out
+     */
     public record PaymentClaimView(
             UUID id,
             String number,
@@ -94,6 +100,7 @@ public class PaymentClaimService {
             String reference,
             String note,
             List<ClaimInvoiceView> invoices,
+            List<ProofView> proofs,
             UUID submittedByMembershipId,
             Instant createdAt,
             UUID withdrawnByMembershipId,
@@ -103,11 +110,14 @@ public class PaymentClaimService {
     }
 
     private final PaymentClaimRepository repository;
+    private final PaymentProofRepository proofs;
     private final AuditWriter audit;
     private final Clock clock;
 
-    public PaymentClaimService(PaymentClaimRepository repository, AuditWriter audit, Clock clock) {
+    public PaymentClaimService(PaymentClaimRepository repository, PaymentProofRepository proofs, AuditWriter audit,
+            Clock clock) {
         this.repository = repository;
+        this.proofs = proofs;
         this.audit = audit;
         this.clock = clock;
     }
@@ -250,10 +260,12 @@ public class PaymentClaimService {
         boolean more = rows.size() > size;
         List<ClaimRow> page = more ? rows.subList(0, size) : rows;
         String next = more ? encodeCursor(page.getLast().createdAt(), page.getLast().id()) : null;
-        Map<UUID, List<ClaimInvoiceRow>> invoices = repository.findInvoices(access.businessId(),
-                page.stream().map(ClaimRow::id).toList());
+        List<UUID> ids = page.stream().map(ClaimRow::id).toList();
+        Map<UUID, List<ClaimInvoiceRow>> invoices = repository.findInvoices(access.businessId(), ids);
+        Map<UUID, List<ProofRow>> proofsOf = proofs.findOfClaims(access.businessId(), ids);
         return new CursorPage<>(page.stream()
-                .map(row -> view(row, invoices.getOrDefault(row.id(), List.of())))
+                .map(row -> view(row, invoices.getOrDefault(row.id(), List.of()),
+                        proofsOf.getOrDefault(row.id(), List.of())))
                 .toList(), next);
     }
 
@@ -316,10 +328,11 @@ public class PaymentClaimService {
     }
 
     private PaymentClaimView view(UUID businessId, ClaimRow row) {
-        return view(row, repository.findInvoices(businessId, List.of(row.id())).getOrDefault(row.id(), List.of()));
+        return view(row, repository.findInvoices(businessId, List.of(row.id())).getOrDefault(row.id(), List.of()),
+                proofs.findOfClaims(businessId, List.of(row.id())).getOrDefault(row.id(), List.of()));
     }
 
-    private static PaymentClaimView view(ClaimRow row, List<ClaimInvoiceRow> invoices) {
+    private static PaymentClaimView view(ClaimRow row, List<ClaimInvoiceRow> invoices, List<ProofRow> proofs) {
         return new PaymentClaimView(row.id(), row.number(), row.status(),
                 new CustomerView(row.customerId(), row.customerName()), row.method(), row.amount(), row.paidOn(),
                 row.reference(), row.note(),
@@ -327,6 +340,7 @@ public class PaymentClaimService {
                         .map(invoice -> new ClaimInvoiceView(invoice.invoiceId(), invoice.invoiceNumber(),
                                 invoice.amount()))
                         .toList(),
+                proofs.stream().map(proof -> PaymentProofService.view(proof, null)).toList(),
                 row.submittedByMembershipId(), row.createdAt(), row.withdrawnByMembershipId(), row.withdrawnAt(),
                 row.withdrawalNote(), row.version());
     }
