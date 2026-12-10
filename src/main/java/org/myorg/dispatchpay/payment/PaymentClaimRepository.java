@@ -235,6 +235,17 @@ class PaymentClaimRepository {
                 .update();
     }
 
+    void setStatus(UUID id, ClaimStatus status, Instant now) {
+        jdbc.sql("""
+                        UPDATE payment_claim SET status = :status, updated_at = :now, version = version + 1
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("status", status.name())
+                .param("now", Timestamp.from(now))
+                .update();
+    }
+
     /** The next number of the business in {@code series}, counting from 1. */
     long nextNumber(UUID businessId, String series) {
         return jdbc.sql("""
