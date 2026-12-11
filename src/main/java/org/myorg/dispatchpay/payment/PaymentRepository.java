@@ -38,8 +38,9 @@ class PaymentRepository {
             long version) {
     }
 
+    /** @param bankReference the bank credit's reference; for a cleared cheque */
     record NewPayment(UUID id, String number, PaymentKind kind, UUID customerId, long amount, LocalDate receivedOn,
-            UUID receivedByMembershipId, UUID claimId, String note) {
+            UUID receivedByMembershipId, UUID claimId, String note, String bankReference) {
     }
 
     /** @param invoiceNumber {@code null} for an opening balance */
@@ -83,13 +84,14 @@ class PaymentRepository {
 
     // --- payments ---------------------------------------------------------------------------------
 
+    /** Throws {@code DuplicateKeyException} when the bank reference already settled a payment. */
     void insert(UUID businessId, NewPayment payment, Instant now) {
         jdbc.sql("""
                         INSERT INTO payment (id, business_id, number, kind, customer_id, amount, received_on,
-                                             received_by_membership_id, claim_id, note, status, created_at,
-                                             updated_at)
+                                             received_by_membership_id, claim_id, note, bank_reference, status,
+                                             created_at, updated_at)
                         VALUES (:id, :businessId, :number, :kind, :customerId, :amount, :receivedOn, :receivedBy,
-                                :claimId, :note, 'SETTLED', :now, :now)
+                                :claimId, :note, :bankReference, 'SETTLED', :now, :now)
                         """)
                 .param("id", payment.id())
                 .param("businessId", businessId)
@@ -101,8 +103,21 @@ class PaymentRepository {
                 .param("receivedBy", payment.receivedByMembershipId())
                 .param("claimId", payment.claimId())
                 .param("note", payment.note())
+                .param("bankReference", payment.bankReference())
                 .param("now", Timestamp.from(now))
                 .update();
+    }
+
+    /** The number of the payment the bank reference settled, if any (compared ignoring case). */
+    Optional<String> settledBy(UUID businessId, String bankReference) {
+        return jdbc.sql("""
+                        SELECT number FROM payment
+                        WHERE business_id = :businessId AND upper(bank_reference) = upper(:reference)
+                        """)
+                .param("businessId", businessId)
+                .param("reference", bankReference)
+                .query(String.class)
+                .optional();
     }
 
     Optional<PaymentRow> find(UUID businessId, PaymentKind kind, UUID id) {

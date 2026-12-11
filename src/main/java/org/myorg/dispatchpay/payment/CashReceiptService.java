@@ -162,29 +162,13 @@ public class CashReceiptService {
         requireAllocationShape(allocations, amount);
 
         ClaimRow claim = command.claimId() == null ? null : answerableClaim(businessId, command);
-        Map<UUID, InvoiceBalance> invoices = receivables.lockInvoices(businessId,
-                allocations.stream().map(AllocationInput::invoiceId).toList());
-        for (int i = 0; i < allocations.size(); i++) {
-            AllocationInput allocation = allocations.get(i);
-            InvoiceBalance invoice = invoices.get(allocation.invoiceId());
-            if (invoice == null) {
-                throw invalid("allocations[" + i + "].invoiceId: invoice not found");
-            }
-            if (!invoice.customerId().equals(command.customerId())) {
-                throw invalid("allocations[" + i + "].invoiceId: the invoice is of another customer");
-            }
-            if (allocation.amount() > invoice.outstanding()) {
-                String name = invoice.number() == null ? "The opening balance" : "Invoice " + invoice.number();
-                throw new ApiException(ErrorCode.OVER_ALLOCATION, name + " has only " + invoice.outstanding()
-                        + " paise outstanding; " + allocation.amount() + " paise cannot be allocated to it");
-            }
-        }
+        requireAllocatable(receivables, businessId, command.customerId(), allocations);
 
         UUID id = UUID.randomUUID();
         String number = "%s-%06d".formatted(SERIES, claims.nextNumber(businessId, SERIES));
         Instant now = now();
         payments.insert(businessId, new NewPayment(id, number, PaymentKind.CASH, command.customerId(), amount,
-                receivedOn, access.membershipId(), command.claimId(), note), now);
+                receivedOn, access.membershipId(), command.claimId(), note, null), now);
         List<Map<String, Object>> allocated = new ArrayList<>();
         for (AllocationInput allocation : allocations) {
             UUID allocationId = UUID.randomUUID();
@@ -342,8 +326,33 @@ public class CashReceiptService {
         return claim;
     }
 
+    /**
+     * Locks the allocations' invoices (in a stable order) and checks each is the customer's and has
+     * enough outstanding.
+     */
+    static void requireAllocatable(Receivables receivables, UUID businessId, UUID customerId,
+            List<AllocationInput> allocations) {
+        Map<UUID, InvoiceBalance> invoices = receivables.lockInvoices(businessId,
+                allocations.stream().map(AllocationInput::invoiceId).toList());
+        for (int i = 0; i < allocations.size(); i++) {
+            AllocationInput allocation = allocations.get(i);
+            InvoiceBalance invoice = invoices.get(allocation.invoiceId());
+            if (invoice == null) {
+                throw invalid("allocations[" + i + "].invoiceId: invoice not found");
+            }
+            if (!invoice.customerId().equals(customerId)) {
+                throw invalid("allocations[" + i + "].invoiceId: the invoice is of another customer");
+            }
+            if (allocation.amount() > invoice.outstanding()) {
+                String name = invoice.number() == null ? "The opening balance" : "Invoice " + invoice.number();
+                throw new ApiException(ErrorCode.OVER_ALLOCATION, name + " has only " + invoice.outstanding()
+                        + " paise outstanding; " + allocation.amount() + " paise cannot be allocated to it");
+            }
+        }
+    }
+
     /** Each invoice once, each amount positive, together within the receipt. */
-    private static void requireAllocationShape(List<AllocationInput> allocations, long amount) {
+    static void requireAllocationShape(List<AllocationInput> allocations, long amount) {
         if (allocations.size() > ALLOCATIONS_MAX) {
             throw invalid("allocations: at most " + ALLOCATIONS_MAX);
         }
@@ -367,6 +376,14 @@ public class CashReceiptService {
         }
     }
 
+    static List<AllocationView> allocationViews(List<AllocationRow> allocations) {
+        return allocations.stream()
+                .map(allocation -> new AllocationView(allocation.id(), allocation.invoiceId(),
+                        allocation.invoiceNumber(), allocation.amount(), allocation.status().name(),
+                        allocation.createdAt(), allocation.reversedAt()))
+                .toList();
+    }
+
     private CashReceiptView view(UUID businessId, PaymentRow row) {
         return view(row, payments.findAllocations(businessId, List.of(row.id())).getOrDefault(row.id(), List.of()),
                 payments.findReversals(businessId, List.of(row.id())).get(row.id()));
@@ -377,18 +394,13 @@ public class CashReceiptService {
         return new CashReceiptView(row.id(), row.number(), row.status(),
                 new CustomerView(row.customerId(), row.customerName()), row.amount(), row.allocated(),
                 settled ? row.amount() - row.allocated() : 0, row.receivedOn(), row.receivedByMembershipId(),
-                row.claimId(), row.claimNumber(), row.note(),
-                allocations.stream()
-                        .map(allocation -> new AllocationView(allocation.id(), allocation.invoiceId(),
-                                allocation.invoiceNumber(), allocation.amount(), allocation.status().name(),
-                                allocation.createdAt(), allocation.reversedAt()))
-                        .toList(),
+                row.claimId(), row.claimNumber(), row.note(), allocationViews(allocations),
                 reversal == null ? null : new ReversalView(reversal.reason(), reversal.reversedOn(),
                         reversal.reversedByMembershipId(), reversal.createdAt()),
                 row.createdAt(), row.version());
     }
 
-    private static String text(String field, String value, int max) {
+    static String text(String field, String value, int max) {
         if (value == null || value.isBlank()) {
             return null;
         }
@@ -407,12 +419,12 @@ public class CashReceiptService {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
-    private static String encodeCursor(Instant createdAt, UUID id) {
+    static String encodeCursor(Instant createdAt, UUID id) {
         String raw = createdAt + "|" + id;
         return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static Position decodeCursor(String cursor) {
+    static Position decodeCursor(String cursor) {
         try {
             String raw = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
             int bar = raw.indexOf('|');

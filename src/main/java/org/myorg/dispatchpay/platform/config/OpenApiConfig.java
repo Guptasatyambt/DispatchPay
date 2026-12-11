@@ -75,7 +75,7 @@ class OpenApiConfig {
     private static final ApiModule M08 = new ApiModule("m08-receivables", "M08 Invoices & receivables",
             "Invoices, dispatch links, statements, opening balances, credit notes and adjustments.");
     private static final ApiModule M09 = new ApiModule("m09-payments", "M09 Payment evidence & receipts",
-            "Payment claims and proof files (evidence only), cash receipts, their allocations and reversals.");
+            "Payment claims and proof files (evidence only), cash and cheque receipts, their allocations and reversals.");
 
     private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09);
 
