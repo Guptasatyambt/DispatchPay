@@ -81,7 +81,7 @@ public class CashReceiptService {
 
     /** @param invoiceNumber {@code null} for an opening balance */
     public record AllocationView(UUID id, UUID invoiceId, String invoiceNumber, long amount, String status,
-            Instant createdAt, Instant reversedAt) {
+            LocalDate allocatedOn, Instant createdAt, Instant reversedAt) {
     }
 
     @Schema(name = "CashReceiptReversalView")
@@ -172,8 +172,8 @@ public class CashReceiptService {
         List<Map<String, Object>> allocated = new ArrayList<>();
         for (AllocationInput allocation : allocations) {
             UUID allocationId = UUID.randomUUID();
-            payments.insertAllocation(allocationId, businessId, id, allocation.invoiceId(), command.customerId(),
-                    allocation.amount(), access.membershipId(), now);
+            payments.insertReceiptAllocation(allocationId, businessId, id, allocation.invoiceId(),
+                    command.customerId(), allocation.amount(), receivedOn, access.membershipId(), now);
             allocated.add(Map.of("id", allocationId.toString(), "invoiceId", allocation.invoiceId().toString(),
                     "amount", allocation.amount()));
         }
@@ -234,7 +234,7 @@ public class CashReceiptService {
             throw alreadyReversed(payment);
         }
         payments.markReversed(id, now);
-        List<AllocationRow> unwound = payments.reverseAllocations(id, why, access.membershipId(), now);
+        List<AllocationRow> unwound = payments.reverseAllocations(id, why, today, access.membershipId(), now);
         Map<String, AuditChange> changes = new LinkedHashMap<>();
         changes.put("status", new AuditChange(payment.status().name(), PaymentStatus.REVERSED.name()));
         changes.put("reason", new AuditChange(null, why));
@@ -380,7 +380,7 @@ public class CashReceiptService {
         return allocations.stream()
                 .map(allocation -> new AllocationView(allocation.id(), allocation.invoiceId(),
                         allocation.invoiceNumber(), allocation.amount(), allocation.status().name(),
-                        allocation.createdAt(), allocation.reversedAt()))
+                        allocation.allocatedOn(), allocation.createdAt(), allocation.reversedAt()))
                 .toList();
     }
 

@@ -45,7 +45,22 @@ class PaymentRepository {
 
     /** @param invoiceNumber {@code null} for an opening balance */
     record AllocationRow(UUID id, UUID paymentId, UUID invoiceId, String invoiceNumber, long amount,
-            AllocationStatus status, UUID createdByMembershipId, Instant createdAt, Instant reversedAt) {
+            AllocationStatus status, LocalDate allocatedOn, UUID createdByMembershipId, Instant createdAt,
+            Instant reversedAt) {
+    }
+
+    /** How an allocation was made. */
+    enum AllocationSource {
+        /** With the receipt: cash receipt, cheque clearance or bank credit assignment. */
+        RECEIPT,
+        MANUAL,
+        /** By approving a matching candidate. */
+        MATCHING
+    }
+
+    /** One allocation to write; exactly one of {@code paymentId} and {@code creditNoteId} is set. */
+    record NewAllocation(UUID id, UUID paymentId, UUID creditNoteId, UUID invoiceId, UUID customerId, long amount,
+            AllocationSource source, LocalDate allocatedOn, String note) {
     }
 
     record ReversalRow(UUID id, UUID paymentId, String reason, LocalDate reversedOn, UUID reversedByMembershipId,
@@ -237,37 +252,51 @@ class PaymentRepository {
 
     // --- allocations ------------------------------------------------------------------------------
 
-    void insertAllocation(UUID id, UUID businessId, UUID paymentId, UUID invoiceId, UUID customerId, long amount,
-            UUID membershipId, Instant now) {
+    void insertAllocation(UUID businessId, NewAllocation allocation, UUID membershipId, Instant now) {
         jdbc.sql("""
-                        INSERT INTO receivable_allocation (id, business_id, payment_id, invoice_id, customer_id,
-                                                           amount, status, created_by_membership_id, created_at)
-                        VALUES (:id, :businessId, :paymentId, :invoiceId, :customerId, :amount, 'ACTIVE',
-                                :membershipId, :now)
+                        INSERT INTO receivable_allocation (id, business_id, payment_id, credit_note_id, invoice_id,
+                                                           customer_id, amount, status, source, allocated_on, note,
+                                                           created_by_membership_id, created_at)
+                        VALUES (:id, :businessId, :paymentId, :creditNoteId, :invoiceId, :customerId, :amount,
+                                'ACTIVE', :source, :allocatedOn, :note, :membershipId, :now)
                         """)
-                .param("id", id)
+                .param("id", allocation.id())
                 .param("businessId", businessId)
-                .param("paymentId", paymentId)
-                .param("invoiceId", invoiceId)
-                .param("customerId", customerId)
-                .param("amount", amount)
+                .param("paymentId", allocation.paymentId())
+                .param("creditNoteId", allocation.creditNoteId())
+                .param("invoiceId", allocation.invoiceId())
+                .param("customerId", allocation.customerId())
+                .param("amount", allocation.amount())
+                .param("source", allocation.source().name())
+                .param("allocatedOn", allocation.allocatedOn())
+                .param("note", allocation.note())
                 .param("membershipId", membershipId)
                 .param("now", Timestamp.from(now))
                 .update();
     }
 
+    /** A receipt's allocation, made with the receipt and dated {@code allocatedOn}. */
+    void insertReceiptAllocation(UUID id, UUID businessId, UUID paymentId, UUID invoiceId, UUID customerId,
+            long amount, LocalDate allocatedOn, UUID membershipId, Instant now) {
+        insertAllocation(businessId, new NewAllocation(id, paymentId, null, invoiceId, customerId, amount,
+                AllocationSource.RECEIPT, allocatedOn, null), membershipId, now);
+    }
+
     /** Reverses the payment's active allocations and returns them as they were. */
-    List<AllocationRow> reverseAllocations(UUID paymentId, String reason, UUID membershipId, Instant now) {
+    List<AllocationRow> reverseAllocations(UUID paymentId, String reason, LocalDate reversedOn, UUID membershipId,
+            Instant now) {
         return jdbc.sql("""
                         UPDATE receivable_allocation l
                         SET status = 'REVERSED', reversed_by_membership_id = :membershipId, reversed_at = :now,
-                            reversal_reason = :reason, version = l.version + 1
+                            reversed_on = :reversedOn, reversal_reason = :reason, version = l.version + 1
                         FROM invoice i
                         WHERE l.payment_id = :paymentId AND l.status = 'ACTIVE' AND i.id = l.invoice_id
                         RETURNING l.id, l.payment_id, l.invoice_id, i.number, l.amount, 'ACTIVE' AS status,
-                                  l.created_by_membership_id, l.created_at, NULL::timestamptz AS reversed_at
+                                  l.allocated_on, l.created_by_membership_id, l.created_at,
+                                  NULL::timestamptz AS reversed_at
                         """)
                 .param("paymentId", paymentId)
+                .param("reversedOn", reversedOn)
                 .param("reason", reason)
                 .param("membershipId", membershipId)
                 .param("now", Timestamp.from(now))
@@ -280,7 +309,7 @@ class PaymentRepository {
             return Map.of();
         }
         return jdbc.sql("""
-                        SELECT l.id, l.payment_id, l.invoice_id, i.number, l.amount, l.status,
+                        SELECT l.id, l.payment_id, l.invoice_id, i.number, l.amount, l.status, l.allocated_on,
                                l.created_by_membership_id, l.created_at, l.reversed_at
                         FROM receivable_allocation l
                         JOIN invoice i ON i.business_id = l.business_id AND i.id = l.invoice_id
@@ -323,6 +352,7 @@ class PaymentRepository {
                 rs.getString("number"),
                 rs.getLong("amount"),
                 AllocationStatus.valueOf(rs.getString("status")),
+                rs.getObject("allocated_on", LocalDate.class),
                 rs.getObject("created_by_membership_id", UUID.class),
                 instant(rs, "created_at"),
                 instant(rs, "reversed_at"));

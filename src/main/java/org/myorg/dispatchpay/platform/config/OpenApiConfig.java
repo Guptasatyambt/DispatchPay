@@ -78,7 +78,11 @@ class OpenApiConfig {
             "Payment claims and proof files (evidence only), cash and cheque receipts, bank accounts, statement imports"
                     + " and bank credits, their allocations and reversals.");
 
-    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09);
+    private static final ApiModule M10 = new ApiModule("m10-matching", "M10 Matching & allocation",
+            "Matching candidates and decisions, allocations of payments and credit notes on account to invoices,"
+                    + " their reversal, and customer advances.");
+
+    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09, M10);
 
     /** Top-level package under {@code org.myorg.dispatchpay} → module. */
     private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.ofEntries(
@@ -90,7 +94,9 @@ class OpenApiConfig {
     /** Controllers that live outside their module's package. */
     private static final Map<String, ApiModule> MODULE_BY_CONTROLLER = Map.of(
             "org.myorg.dispatchpay.imports.InvoiceImportController", M08,
-            "org.myorg.dispatchpay.imports.StatementImportController", M09);
+            "org.myorg.dispatchpay.imports.StatementImportController", M09,
+            "org.myorg.dispatchpay.payment.AllocationController", M10,
+            "org.myorg.dispatchpay.payment.MatchingController", M10);
 
     static {
         // Resolved by argument resolvers from headers / query parameters, documented by operationCustomizer.
@@ -131,7 +137,7 @@ class OpenApiConfig {
 
     @Bean
     GroupedOpenApi allApis() {
-        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M09)")
+        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M10)")
                 .pathsToMatch("/v1/**").build();
     }
 
@@ -178,6 +184,11 @@ class OpenApiConfig {
     @Bean
     GroupedOpenApi m09Apis() {
         return group(M09);
+    }
+
+    @Bean
+    GroupedOpenApi m10Apis() {
+        return group(M10);
     }
 
     /**

@@ -42,7 +42,9 @@ public class BankCreditController {
 
     /** @param claimId a submitted UPI, BANK_TRANSFER or OTHER claim of the customer this credit answers */
     @Schema(name = "BankCreditAssignRequest")
-    public record AssignRequest(UUID customerId, UUID claimId) {
+    /** @param allocations parts of the credit applied to the customer's open invoices at once */
+    public record AssignRequest(UUID customerId, UUID claimId,
+            @Size(max = CashReceiptService.ALLOCATIONS_MAX) List<CashReceiptController.AllocationRequest> allocations) {
     }
 
     @Schema(name = "BankCreditUnassignRequest")
@@ -124,8 +126,9 @@ public class BankCreditController {
     }
 
     /**
-     * Assigns an unassigned credit to a customer, lowering their balance. Requires
-     * {@code ALLOCATION_MANAGE}; {@code 409 INVALID_CREDIT_STATE} unless unassigned.
+     * Assigns an unassigned credit to a customer, lowering their balance, optionally allocating parts of
+     * it to their open invoices. Requires {@code ALLOCATION_MANAGE}; {@code 409 INVALID_CREDIT_STATE}
+     * unless unassigned; {@code 409 OVER_ALLOCATION} beyond an invoice's outstanding.
      */
     @PostMapping("/v1/bank-credits/{id}/assign")
     ResponseEntity<BankCreditView> assign(
@@ -133,7 +136,11 @@ public class BankCreditController {
             @PathVariable String id, @Valid @RequestBody AssignRequest body,
             BusinessAccess access) {
         UUID creditId = parse(id);
-        Assignment command = new Assignment(body.customerId(), body.claimId());
+        Assignment command = new Assignment(body.customerId(), body.claimId(), body.allocations() == null ? List.of()
+                : body.allocations().stream()
+                        .map(allocation -> allocation == null ? null
+                                : new CashReceiptService.AllocationInput(allocation.invoiceId(), allocation.amount()))
+                        .toList());
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "bank-credits.assign",
                 idempotencyKey, new AssignPayload(access.businessId(), creditId, command));
         return idempotentExecutor

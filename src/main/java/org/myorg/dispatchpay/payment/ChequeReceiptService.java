@@ -307,8 +307,8 @@ public class ChequeReceiptService {
         List<Map<String, Object>> allocated = new ArrayList<>();
         for (AllocationInput allocation : allocations) {
             UUID allocationId = UUID.randomUUID();
-            payments.insertAllocation(allocationId, businessId, paymentId, allocation.invoiceId(),
-                    cheque.customerId(), allocation.amount(), access.membershipId(), now);
+            payments.insertReceiptAllocation(allocationId, businessId, paymentId, allocation.invoiceId(),
+                    cheque.customerId(), allocation.amount(), clearedOn, access.membershipId(), now);
             allocated.add(Map.of("id", allocationId.toString(), "invoiceId", allocation.invoiceId().toString(),
                     "amount", allocation.amount()));
         }
@@ -377,7 +377,7 @@ public class ChequeReceiptService {
             payments.insertReversal(UUID.randomUUID(), businessId, paymentId, reason, returnedOn,
                     access.membershipId(), now);
             payments.markReversed(paymentId, now);
-            unwound = payments.reverseAllocations(paymentId, reason, access.membershipId(), now);
+            unwound = payments.reverseAllocations(paymentId, reason, returnedOn, access.membershipId(), now);
         }
         cheques.insertReturn(businessId, id, cheque.presentation(), reason, returnedOn, cheque.paymentId(),
                 access.membershipId(), now);

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import org.myorg.dispatchpay.payment.BankRepository.ChequePaymentRef;
 import org.myorg.dispatchpay.payment.BankRepository.CreditFilter;
 import org.myorg.dispatchpay.payment.BankRepository.CreditPaymentRow;
 import org.myorg.dispatchpay.payment.BankRepository.CreditRow;
+import org.myorg.dispatchpay.payment.CashReceiptService.AllocationInput;
 import org.myorg.dispatchpay.payment.PaymentClaimRepository.ClaimRow;
 import org.myorg.dispatchpay.payment.PaymentRepository.AllocationRow;
 import org.myorg.dispatchpay.payment.PaymentRepository.NewPayment;
@@ -28,6 +30,7 @@ import org.myorg.dispatchpay.payment.PaymentRepository.Position;
 import org.myorg.dispatchpay.platform.error.ApiException;
 import org.myorg.dispatchpay.platform.error.ErrorCode;
 import org.myorg.dispatchpay.platform.pagination.CursorPage;
+import org.myorg.dispatchpay.receivable.Receivables;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,7 +55,8 @@ public class BankCreditService {
             Set.of(PaymentMethod.UPI, PaymentMethod.BANK_TRANSFER, PaymentMethod.OTHER);
 
     /** @param claimId a submitted UPI, bank transfer or other claim of the customer this credit answers */
-    public record Assignment(UUID customerId, UUID claimId) {
+    /** @param allocations parts of the credit applied to the customer's open invoices at once */
+    public record Assignment(UUID customerId, UUID claimId, List<AllocationInput> allocations) {
     }
 
     /** @param duplicateOfId the credit this one repeats, when known */
@@ -105,11 +109,13 @@ public class BankCreditService {
     private final BankRepository bank;
     private final PaymentRepository payments;
     private final PaymentClaimRepository claims;
+    private final Receivables receivables;
     private final AuditWriter audit;
     private final Clock clock;
 
     public BankCreditService(BankRepository bank, PaymentRepository payments, PaymentClaimRepository claims,
-            AuditWriter audit, Clock clock) {
+            Receivables receivables, AuditWriter audit, Clock clock) {
+        this.receivables = receivables;
         this.bank = bank;
         this.payments = payments;
         this.claims = claims;
@@ -185,6 +191,7 @@ public class BankCreditService {
     @Transactional(propagation = Propagation.MANDATORY)
     public BankCreditView assign(BusinessAccess access, UUID id, Assignment command) {
         access.require(Permission.ALLOCATION_MANAGE);
+        List<AllocationInput> allocations = command.allocations() == null ? List.of() : command.allocations();
         UUID businessId = access.businessId();
         if (command.customerId() == null) {
             throw invalid("customerId is required");
@@ -198,6 +205,8 @@ public class BankCreditService {
                     + "; only an UNASSIGNED credit can be assigned");
         }
         ClaimRow claim = command.claimId() == null ? null : answerableClaim(businessId, command);
+        CashReceiptService.requireAllocationShape(allocations, credit.amount());
+        CashReceiptService.requireAllocatable(receivables, businessId, command.customerId(), allocations);
 
         UUID paymentId = UUID.randomUUID();
         String paymentNumber = credit.assignments() == 0 ? credit.number()
@@ -208,6 +217,14 @@ public class BankCreditService {
                 null, null), now);
         bank.setPaymentCredit(paymentId, id);
         bank.markAssigned(id, command.customerId(), paymentId, now);
+        List<Map<String, Object>> allocated = new ArrayList<>();
+        for (AllocationInput allocation : allocations) {
+            UUID allocationId = UUID.randomUUID();
+            payments.insertReceiptAllocation(allocationId, businessId, paymentId, allocation.invoiceId(),
+                    command.customerId(), allocation.amount(), credit.txnDate(), access.membershipId(), now);
+            allocated.add(Map.of("id", allocationId.toString(), "invoiceId", allocation.invoiceId().toString(),
+                    "amount", allocation.amount()));
+        }
         Map<String, AuditChange> changes = new LinkedHashMap<>();
         changes.put("status", new AuditChange(credit.status().name(), BankCreditStatus.ASSIGNED.name()));
         changes.put("customerId", new AuditChange(null, command.customerId()));
@@ -215,6 +232,9 @@ public class BankCreditService {
         changes.put("paymentNumber", new AuditChange(null, paymentNumber));
         if (claim != null) {
             changes.put("claimId", new AuditChange(null, claim.id()));
+        }
+        if (!allocated.isEmpty()) {
+            changes.put("allocations", new AuditChange(null, allocated));
         }
         audit.append(AuditEvent.manual(businessId, access.membershipId(), "bank-credit.assign",
                 BankStatements.CREDIT_RESOURCE, id, changes));
@@ -252,7 +272,7 @@ public class BankCreditService {
         LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneId.of(claims.businessTimezone(businessId)));
         payments.insertReversal(UUID.randomUUID(), businessId, paymentId, why, today, access.membershipId(), now);
         payments.markReversed(paymentId, now);
-        List<AllocationRow> unwound = payments.reverseAllocations(paymentId, why, access.membershipId(), now);
+        List<AllocationRow> unwound = payments.reverseAllocations(paymentId, why, today, access.membershipId(), now);
         bank.markUnassigned(id, now);
         Map<String, AuditChange> changes = new LinkedHashMap<>();
         changes.put("status", new AuditChange(credit.status().name(), BankCreditStatus.UNASSIGNED.name()));

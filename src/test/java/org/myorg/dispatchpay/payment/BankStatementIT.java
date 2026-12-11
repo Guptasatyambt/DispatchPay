@@ -199,9 +199,14 @@ class BankStatementIT extends IntegrationTest {
         assertThat(statement.get("closingBalance").asLong()).isEqualTo(50000);
         assertThat(types(statement)).contains("BANK_CREDIT_RECEIPT_REVERSAL");
 
-        // Assigned again as its own payment.
-        assign(owner, credit, "{\"customerId\":\"" + ram + "\"}").andExpect(status().isOk())
-                .andExpect(jsonPath("$.payments[1].number").value("BC-000001/2"));
+        // Assigned again as its own payment, allocating part of it at once (M10).
+        assign(owner, credit, "{\"customerId\":\"" + ram + "\",\"allocations\":[{\"invoiceId\":\"" + invoice
+                + "\",\"amount\":50001}]}").andExpect(status().isUnprocessableContent());
+        assign(owner, credit, "{\"customerId\":\"" + ram + "\",\"allocations\":[{\"invoiceId\":\"" + invoice
+                + "\",\"amount\":2000}]}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.payments[1].number").value("BC-000001/2"))
+                .andExpect(jsonPath("$.payments[1].allocatedAmount").value(2000));
+        assertThat(get("/v1/invoices/" + invoice).get("outstandingAmount").asLong()).isEqualTo(48000);
     }
 
     // --- cheques ----------------------------------------------------------------------------------

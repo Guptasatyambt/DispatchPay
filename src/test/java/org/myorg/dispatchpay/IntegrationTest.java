@@ -46,7 +46,7 @@ public abstract class IntegrationTest {
                          membership_permission, membership_godown, godown, product_unit_conversion,
                          cheque_return, cheque_clearance, cheque_receipt, bank_credit, bank_statement_line,
                          bank_account,
-                         receivable_allocation, payment_reversal, payment,
+                         matching_decision, receivable_allocation, payment_reversal, payment,
                          payment_proof, payment_claim_invoice, payment_claim, payment_number,
                          receivable_adjustment, credit_note, receivable_number, invoice_dispatch_link,
                          invoice_charge, invoice, sales_return_line, sales_return, sales_return_number,
