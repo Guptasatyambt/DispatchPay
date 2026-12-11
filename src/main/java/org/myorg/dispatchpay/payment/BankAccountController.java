@@ -65,6 +65,7 @@ public class BankAccountController {
         return service.list(access, includeArchived);
     }
 
+    /** One bank account, archived or not. */
     @GetMapping("/v1/bank-accounts/{id}")
     BankAccountView get(BusinessAccess access, @PathVariable String id) {
         return service.get(access, parse(id));

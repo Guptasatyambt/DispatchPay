@@ -65,7 +65,7 @@ class ImportRepository {
                    file_size, columns::text AS columns, total_rows, error_rows, failure_code, failure_message,
                    error_object_key, created_by_membership_id, validated_by_membership_id,
                    committed_by_membership_id, lease_owner, attempts, created_at, updated_at, validated_at,
-                   committed_at
+                   committed_at, bank_account_id
             FROM import_job
             """;
 
@@ -149,7 +149,7 @@ class ImportRepository {
                                   upload_expires_at, file_size, columns::text AS columns, total_rows, error_rows,
                                   failure_code, failure_message, error_object_key, created_by_membership_id,
                                   validated_by_membership_id, committed_by_membership_id, lease_owner, attempts,
-                                  created_at, updated_at, validated_at, committed_at
+                                  created_at, updated_at, validated_at, committed_at, bank_account_id
                         """)
                 .param("leaseOwner", leaseOwner)
                 .param("leaseExpiresAt", Timestamp.from(leaseExpiresAt))
