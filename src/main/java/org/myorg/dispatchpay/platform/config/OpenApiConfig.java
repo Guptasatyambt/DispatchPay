@@ -82,14 +82,18 @@ class OpenApiConfig {
             "Matching candidates and decisions, allocations of payments and credit notes on account to invoices,"
                     + " their reversal, and customer advances.");
 
-    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09, M10);
+    private static final ApiModule M11 = new ApiModule("m11-voice", "M11 Voice commands",
+            "Voice transcripts turned into proposals by the private extraction service, clarified and confirmed by the"
+                    + " member; nothing changes until confirmation.");
+
+    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11);
 
     /** Top-level package under {@code org.myorg.dispatchpay} → module. */
     private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.ofEntries(
             Map.entry("iam", M01), Map.entry("audit", M02), Map.entry("godown", M03), Map.entry("catalog", M03),
             Map.entry("customer", M03), Map.entry("imports", M04), Map.entry("stock", M05),
             Map.entry("order", M06), Map.entry("dispatch", M07), Map.entry("receivable", M08),
-            Map.entry("payment", M09));
+            Map.entry("payment", M09), Map.entry("voice", M11));
 
     /** Controllers that live outside their module's package. */
     private static final Map<String, ApiModule> MODULE_BY_CONTROLLER = Map.of(
@@ -137,7 +141,7 @@ class OpenApiConfig {
 
     @Bean
     GroupedOpenApi allApis() {
-        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M10)")
+        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M11)")
                 .pathsToMatch("/v1/**").build();
     }
 
@@ -189,6 +193,11 @@ class OpenApiConfig {
     @Bean
     GroupedOpenApi m10Apis() {
         return group(M10);
+    }
+
+    @Bean
+    GroupedOpenApi m11Apis() {
+        return group(M11);
     }
 
     /**

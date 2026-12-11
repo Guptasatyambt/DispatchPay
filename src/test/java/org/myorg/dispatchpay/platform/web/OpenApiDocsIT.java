@@ -54,7 +54,8 @@ class OpenApiDocsIT extends IntegrationTest {
             "m07-dispatch,    /v1/dispatches",
             "m08-receivables, /v1/invoice-imports",
             "m09-payments,    /v1/payment-proofs",
-            "m10-matching,    /v1/allocations"})
+            "m10-matching,    /v1/allocations",
+            "m11-voice,       /v1/voice-commands"})
     void groupDocumentIsServedAndExported(String group, String expectedPath) throws Exception {
         String json = mockMvc.perform(get("/v3/api-docs/" + group))
                 .andExpect(status().isOk())
