@@ -19,6 +19,7 @@ import org.myorg.dispatchpay.audit.AuditWriter;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.iam.access.Permission;
 import org.myorg.dispatchpay.payment.CashReceiptService.AllocationInput;
+import org.myorg.dispatchpay.payment.BankRepository.CreditRow;
 import org.myorg.dispatchpay.payment.CashReceiptService.AllocationView;
 import org.myorg.dispatchpay.payment.ChequeReceiptRepository.ChequeFilter;
 import org.myorg.dispatchpay.payment.ChequeReceiptRepository.ChequeRow;
@@ -141,15 +142,17 @@ public class ChequeReceiptService {
     }
 
     private final ChequeReceiptRepository cheques;
+    private final BankRepository bank;
     private final PaymentRepository payments;
     private final PaymentClaimRepository claims;
     private final Receivables receivables;
     private final AuditWriter audit;
     private final Clock clock;
 
-    public ChequeReceiptService(ChequeReceiptRepository cheques, PaymentRepository payments,
+    public ChequeReceiptService(ChequeReceiptRepository cheques, BankRepository bank, PaymentRepository payments,
             PaymentClaimRepository claims, Receivables receivables, AuditWriter audit, Clock clock) {
         this.cheques = cheques;
+        this.bank = bank;
         this.payments = payments;
         this.claims = claims;
         this.receivables = receivables;
@@ -278,6 +281,16 @@ public class ChequeReceiptService {
         payments.settledBy(businessId, bankReference).ifPresent(number -> {
             throw duplicateBankReference(bankReference, number);
         });
+        // An imported credit with this reference: the cheque's own (link it), or money assigned elsewhere.
+        List<CreditRow> credits = bank.lockCreditsByReference(businessId, bankReference);
+        credits.stream().filter(credit -> credit.status() == BankCreditStatus.ASSIGNED).findFirst()
+                .ifPresent(credit -> {
+                    throw duplicateBankReference(bankReference, credit.number() + ", assigned to a customer");
+                });
+        CreditRow credit = credits.stream()
+                .filter(row -> row.status() == BankCreditStatus.UNASSIGNED && row.amount() == cheque.amount())
+                .findFirst()
+                .orElse(null);
         CashReceiptService.requireAllocatable(receivables, businessId, cheque.customerId(), allocations);
 
         UUID paymentId = UUID.randomUUID();
@@ -302,6 +315,9 @@ public class ChequeReceiptService {
         cheques.insertClearance(businessId, id, cheque.presentation(), paymentId, clearedOn, bankReference,
                 access.membershipId(), now);
         cheques.markCleared(id, paymentId, now);
+        if (credit != null) {
+            bank.link(credit.id(), paymentId, now);
+        }
         Map<String, AuditChange> changes = new LinkedHashMap<>();
         changes.put("status", new AuditChange(cheque.status().name(), ChequeStatus.CLEARED.name()));
         changes.put("presentation", new AuditChange(null, cheque.presentation()));
@@ -309,6 +325,9 @@ public class ChequeReceiptService {
         changes.put("paymentNumber", new AuditChange(null, paymentNumber));
         changes.put("clearedOn", new AuditChange(null, clearedOn));
         changes.put("bankReference", new AuditChange(null, bankReference));
+        if (credit != null) {
+            changes.put("bankCreditId", new AuditChange(null, credit.id()));
+        }
         if (!allocated.isEmpty()) {
             changes.put("allocations", new AuditChange(null, allocated));
         }

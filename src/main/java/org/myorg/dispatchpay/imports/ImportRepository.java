@@ -46,7 +46,8 @@ class ImportRepository {
             Instant createdAt,
             Instant updatedAt,
             Instant validatedAt,
-            Instant committedAt) {
+            Instant committedAt,
+            UUID bankAccountId) {
     }
 
     record StagedRow(int rowNumber, Map<String, String> values, List<RowError> errors, UUID resourceId) {
@@ -81,18 +82,20 @@ class ImportRepository {
     // --- jobs -------------------------------------------------------------------------------------
 
     void insert(UUID id, UUID businessId, ImportType type, String fileName, long declaredSize, String objectKey,
-            Instant uploadExpiresAt, UUID membershipId, Instant now) {
+            Instant uploadExpiresAt, UUID membershipId, Instant now, UUID bankAccountId) {
         jdbc.sql("""
                         INSERT INTO import_job (id, business_id, type, status, file_name, declared_size, object_key,
-                                                upload_expires_at, created_by_membership_id, created_at, updated_at)
+                                                upload_expires_at, created_by_membership_id, created_at, updated_at,
+                                                bank_account_id)
                         VALUES (:id, :businessId, :type, 'AWAITING_UPLOAD', :fileName, :declaredSize, :objectKey,
-                                :uploadExpiresAt, :membershipId, :now, :now)
+                                :uploadExpiresAt, :membershipId, :now, :now, :bankAccountId)
                         """)
                 .param("id", id)
                 .param("businessId", businessId)
                 .param("type", type.name())
                 .param("fileName", fileName)
                 .param("declaredSize", declaredSize)
+                .param("bankAccountId", bankAccountId)
                 .param("objectKey", objectKey)
                 .param("uploadExpiresAt", Timestamp.from(uploadExpiresAt))
                 .param("membershipId", membershipId)
@@ -342,7 +345,8 @@ class ImportRepository {
                 instant(rs, "created_at"),
                 instant(rs, "updated_at"),
                 instant(rs, "validated_at"),
-                instant(rs, "committed_at"));
+                instant(rs, "committed_at"),
+                rs.getObject("bank_account_id", UUID.class));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

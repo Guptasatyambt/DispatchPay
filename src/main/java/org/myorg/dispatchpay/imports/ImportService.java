@@ -118,6 +118,20 @@ public class ImportService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public CreatedImport create(BusinessAccess access, ImportType type, String fileName, long sizeBytes) {
+        if (type == ImportType.BANK_STATEMENT) {
+            throw new ApiException(ErrorCode.VALIDATION_FAILED,
+                    "Start a bank statement import with POST /v1/statement-imports, naming its bank account");
+        }
+        return create(access, type, fileName, sizeBytes, null);
+    }
+
+    /**
+     * As {@link #create(BusinessAccess, ImportType, String, long)}; {@code bankAccountId} is the
+     * account of a {@link ImportType#BANK_STATEMENT} import (checked by the caller), else {@code null}.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CreatedImport create(BusinessAccess access, ImportType type, String fileName, long sizeBytes,
+            UUID bankAccountId) {
         type.requireAccess(access);
         requireSafeFileName(fileName);
         long maxBytes = properties.maxFileSize().toBytes();
@@ -130,11 +144,14 @@ public class ImportService {
         PresignedUrl upload = storage.presignUpload(objectKey, CONTENT_TYPE, sizeBytes, properties.uploadUrlTtl());
         Instant now = clock.instant();
         imports.insert(id, access.businessId(), type, fileName, sizeBytes, objectKey, upload.expiresAt(),
-                access.membershipId(), now);
+                access.membershipId(), now, bankAccountId);
         Map<String, AuditChange> changes = new LinkedHashMap<>();
         changes.put("type", new AuditChange(null, type.name()));
         changes.put("fileName", new AuditChange(null, fileName));
         changes.put("sizeBytes", new AuditChange(null, sizeBytes));
+        if (bankAccountId != null) {
+            changes.put("bankAccountId", new AuditChange(null, bankAccountId));
+        }
         changes.put("status", new AuditChange(null, ImportStatus.AWAITING_UPLOAD.name()));
         audit.append(AuditEvent.manual(access.businessId(), access.membershipId(), "import.create", RESOURCE, id,
                 changes));
@@ -186,6 +203,19 @@ public class ImportService {
                 .map(row -> new RowView(row.rowNumber(), row.values(), row.errors(), row.resourceId()))
                 .toList();
         return view(job, PageResponse.of(rows, page, imports.countRows(access.businessId(), id, errorsOnly)));
+    }
+
+    /** A bank statement import (without its rows) and the account it is for. */
+    @Transactional(readOnly = true)
+    public StatementImport findStatementImport(BusinessAccess access, UUID id) {
+        ImportType.BANK_STATEMENT.requireAccess(access);
+        JobRow job = imports.find(access.businessId(), id)
+                .filter(row -> row.type() == ImportType.BANK_STATEMENT)
+                .orElseThrow(ImportService::notFound);
+        return new StatementImport(view(job, null), job.bankAccountId());
+    }
+
+    public record StatementImport(ImportView view, UUID bankAccountId) {
     }
 
     // --- M04.S03 commit ---------------------------------------------------------------------------

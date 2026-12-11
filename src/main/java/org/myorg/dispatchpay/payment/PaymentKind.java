@@ -5,5 +5,7 @@ public enum PaymentKind {
 
     CASH,
     /** A cleared cheque; one payment per clearance of a cheque receipt. */
-    CHEQUE
+    CHEQUE,
+    /** A verified bank credit assigned to a customer; one payment per assignment. */
+    BANK_CREDIT
 }

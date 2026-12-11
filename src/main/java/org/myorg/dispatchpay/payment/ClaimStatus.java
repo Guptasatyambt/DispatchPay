@@ -5,8 +5,8 @@ public enum ClaimStatus {
 
     SUBMITTED,
     /**
-     * Answered by a cash receipt or a cheque; it can no longer be withdrawn. Reversing the receipt or
-     * returning the cheque makes it SUBMITTED again.
+     * Answered by a cash receipt, a cheque or an assigned bank credit; it can no longer be withdrawn.
+     * Reversing the receipt, returning the cheque or unassigning the credit makes it SUBMITTED again.
      */
     RECEIVED,
     /** Taken back by its submitter or the owner; its reference may be claimed again. */

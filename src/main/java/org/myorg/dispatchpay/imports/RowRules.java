@@ -17,14 +17,18 @@ interface RowRules {
     record Row(int number, Map<String, String> values) {
     }
 
+    /** @param bankAccountId the account a {@link ImportType#BANK_STATEMENT} import is for, else {@code null} */
+    record Context(UUID importId, UUID bankAccountId) {
+    }
+
     ImportType type();
 
     /** The errors of each row, in the order given; an empty list for a valid row. Changes nothing. */
-    List<List<RowError>> validate(BusinessAccess access, List<Row> rows);
+    List<List<RowError>> validate(BusinessAccess access, Context context, List<Row> rows);
 
     /**
      * Creates one record per row, all valid, attributed to {@code access}'s member as initiator.
-     * Runs in the commit transaction of import {@code importId}; returns the created ids in row order.
+     * Runs in the commit transaction of the context's import; returns the created ids in row order.
      */
-    List<UUID> commit(BusinessAccess access, UUID importId, List<Row> rows);
+    List<UUID> commit(BusinessAccess access, Context context, List<Row> rows);
 }

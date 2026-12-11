@@ -48,7 +48,7 @@ class ProductRows implements RowRules {
     }
 
     @Override
-    public List<List<RowError>> validate(BusinessAccess access, List<Row> rows) {
+    public List<List<RowError>> validate(BusinessAccess access, Context context, List<Row> rows) {
         List<RowReader> readers = new ArrayList<>();
         List<Parsed> parsed = new ArrayList<>();
         for (Row row : rows) {
@@ -76,7 +76,7 @@ class ProductRows implements RowRules {
     }
 
     @Override
-    public List<UUID> commit(BusinessAccess access, UUID importId, List<Row> rows) {
+    public List<UUID> commit(BusinessAccess access, Context context, List<Row> rows) {
         List<UUID> ids = new ArrayList<>();
         for (Row row : rows) {
             ImportedProduct product = parse(new RowReader(row.values())).product();

@@ -106,7 +106,7 @@ class ImportProcessor {
         List<RowRules.Row> rows = file.rows().stream()
                 .map(row -> new RowRules.Row(row.rowNumber(), row.values()))
                 .toList();
-        List<List<RowError>> ruleErrors = rules.get(job.type()).validate(access.get(), rows);
+        List<List<RowError>> ruleErrors = rules.get(job.type()).validate(access.get(), context(job), rows);
         List<StagedRow> staged = new ArrayList<>();
         int errorRows = 0;
         for (int i = 0; i < rows.size(); i++) {
@@ -153,7 +153,7 @@ class ImportProcessor {
         List<Integer> rowNumbers = rows.stream().map(RowRules.Row::number).toList();
         RowRules rowRules = rules.get(job.type());
 
-        List<List<RowError>> errors = rowRules.validate(access.get(), rows);
+        List<List<RowError>> errors = rowRules.validate(access.get(), context(job), rows);
         Map<Integer, List<RowError>> errorsByRow = new HashMap<>();
         for (int i = 0; i < rows.size(); i++) {
             if (!errors.get(i).isEmpty()) {
@@ -167,7 +167,7 @@ class ImportProcessor {
                             + " validation; nothing was imported", initiator);
             return;
         }
-        List<UUID> created = rowRules.commit(access.get(), job.id(), rows);
+        List<UUID> created = rowRules.commit(access.get(), context(job), rows);
         imports.recordResources(job.id(), rowNumbers, created);
         finish(job, ImportStatus.COMMITTED, rows.size(), 0, null, null, initiator);
         log.info("Import {} committed {} {} rows", job.id(), created.size(), job.type());
@@ -186,6 +186,10 @@ class ImportProcessor {
     }
 
     // --- helpers ----------------------------------------------------------------------------------
+
+    private static RowRules.Context context(JobRow job) {
+        return new RowRules.Context(job.id(), job.bankAccountId());
+    }
 
     private Optional<BusinessAccess> currentAccess(JobRow job, UUID membershipId) {
         return accessService.resolveMembership(job.businessId(), membershipId).filter(job.type()::allows);

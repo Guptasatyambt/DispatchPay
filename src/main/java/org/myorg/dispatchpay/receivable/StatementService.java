@@ -30,8 +30,10 @@ public class StatementService {
      * @param type    {@code OPENING_BALANCE}, {@code INVOICE}, {@code CREDIT_NOTE},
      *                {@code ADJUSTMENT_<type>} (for example {@code ADJUSTMENT_TDS}),
      *                {@code <kind>_RECEIPT} or {@code <kind>_RECEIPT_REVERSAL} (for example
-     *                {@code CASH_RECEIPT}, {@code CHEQUE_RECEIPT} on the date a cheque cleared); a reversal
-     *                (a receipt reversed, a cleared cheque returned) carries its receipt's number
+     *                {@code CASH_RECEIPT}, {@code CHEQUE_RECEIPT} on the date a cheque cleared,
+     *                {@code BANK_CREDIT_RECEIPT} on the credit's date); a reversal
+     *                (a receipt reversed, a cleared cheque returned, a credit unassigned) carries its
+     *                receipt's number
      * @param balance owed after this entry
      */
     public record StatementEntry(LocalDate date, String type, UUID id, String number, long debit, long credit,
