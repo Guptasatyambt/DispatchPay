@@ -23,6 +23,8 @@ public class StorageTestConfiguration {
     DynamicPropertyRegistrar storageProperties(MinIOContainer minio) {
         return registry -> {
             registry.add("dispatchpay.storage.endpoint", minio::getS3URL);
+            // Pre-signed URLs must point at the container too, not the configured cloud default.
+            registry.add("dispatchpay.storage.public-endpoint", minio::getS3URL);
             registry.add("dispatchpay.storage.access-key", minio::getUserName);
             registry.add("dispatchpay.storage.secret-key", minio::getPassword);
             registry.add("dispatchpay.storage.bucket", () -> "dispatchpay-test");

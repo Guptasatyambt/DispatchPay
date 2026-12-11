@@ -53,12 +53,12 @@ class InvoiceRows implements RowRules {
     }
 
     @Override
-    public List<List<RowError>> validate(BusinessAccess access, List<Row> rows) {
+    public List<List<RowError>> validate(BusinessAccess access, Context context, List<Row> rows) {
         return resolve(access, rows).stream().map(row -> row.reader().errors()).toList();
     }
 
     @Override
-    public List<UUID> commit(BusinessAccess access, UUID importId, List<Row> rows) {
+    public List<UUID> commit(BusinessAccess access, Context context, List<Row> rows) {
         List<ImportedInvoice> invoices = new ArrayList<>();
         List<Resolved> resolved = resolve(access, rows);
         for (int i = 0; i < rows.size(); i++) {
@@ -67,7 +67,8 @@ class InvoiceRows implements RowRules {
             }
             invoices.add(resolved.get(i).invoice());
         }
-        return receivables.createImportedInvoices(access.businessId(), access.membershipId(), importId, invoices);
+        return receivables.createImportedInvoices(access.businessId(), access.membershipId(), context.importId(),
+                invoices);
     }
 
     private List<Resolved> resolve(BusinessAccess access, List<Row> rows) {

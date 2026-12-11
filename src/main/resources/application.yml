@@ -133,6 +133,31 @@ dispatchpay:
     path-style-access: true
     # Only local stacks create the bucket; real environments provision it.
     create-bucket: false
+  # Payment proofs (M09.S02): screenshots and bank PDFs attached to payment claims.
+  payment-proofs:
+    max-file-size: 5MB
+    max-per-claim: 5
+    upload-url-ttl: 15m
+    download-url-ttl: 5m
+    # Uploads never completed are purged this long after they were started.
+    abandon-after: 24h
+    cleanup-interval: 1h
+  voice:
+    # false: voice commands go straight to manual entry; dispatchpay-ai is never called.
+    extraction-enabled: ${DISPATCHPAY_VOICE_EXTRACTION_ENABLED:false}
+    base-url: ${DISPATCHPAY_AI_BASE_URL:http://localhost:8000}
+    # ES256 key Spring signs service tokens with; its public key (same kid) is in dispatchpay-ai's JWKS.
+    key-id: ${DISPATCHPAY_AI_KEY_ID:}
+    private-key-path: ${DISPATCHPAY_AI_PRIVATE_KEY_PATH:}
+    read-timeout: 25s
+    max-concurrency: 6
+    backoff: [2s, 5s, 15s]
+    extraction-ttl: 5m
+    proposal-ttl: 24h
+    max-clock-skew: 10m
+    retention: 90d
+    poll-interval: 1s
+    lease: 2m
   imports:
     max-file-size: 2MB
     max-rows: 5000

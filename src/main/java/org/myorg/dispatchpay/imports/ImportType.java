@@ -28,7 +28,12 @@ public enum ImportType {
     INVOICES(Permission.INVOICE_MANAGE, true,
             List.of("customer", "number", "invoiceDate", "dueDate", "goodsAmount", "discountAmount", "taxAmount",
                     "otherCharges", "note"),
-            Set.of("customer", "number", "invoiceDate", "goodsAmount"));
+            Set.of("customer", "number", "invoiceDate", "goodsAmount")),
+
+    /** Lines of one bank account's statement, oldest first; created through {@code /v1/statement-imports}. */
+    BANK_STATEMENT(Permission.STATEMENT_IMPORT, true,
+            List.of("txnDate", "valueDate", "description", "reference", "credit", "debit", "balance"),
+            Set.of("txnDate", "description", "credit", "debit"));
 
     private final Permission permission;
     private final boolean committable;

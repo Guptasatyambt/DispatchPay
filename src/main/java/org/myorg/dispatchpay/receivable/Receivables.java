@@ -67,7 +67,10 @@ public class Receivables {
         this.clock = clock;
     }
 
-    /** What the customer owes in paise: every invoice less every approved credit note and adjustment. */
+    /**
+     * What the customer owes in paise: every invoice less every approved credit note and adjustment and
+     * every settled payment. Negative when they paid in advance.
+     */
     @Transactional(readOnly = true)
     public long customerBalance(UUID businessId, UUID customerId) {
         return repository.customerBalance(businessId, customerId);
@@ -205,6 +208,32 @@ public class Receivables {
     /** The invoice date plus the payment terms; the invoice date itself without terms. */
     static LocalDate dueDate(LocalDate invoiceDate, Integer paymentTermsDays) {
         return paymentTermsDays == null ? invoiceDate : invoiceDate.plusDays(paymentTermsDays);
+    }
+
+    /**
+     * An invoice's outstanding amount, for allocating payments to it.
+     *
+     * @param number {@code null} for an opening balance
+     */
+    public record InvoiceBalance(UUID id, UUID customerId, String number, long outstanding) {
+    }
+
+    /**
+     * Locks the given invoices of the business until the transaction ends, in id order (the same order
+     * every allocation uses, so concurrent allocations cannot deadlock), and returns what each has
+     * outstanding under its lock. Invoices not of this business are left out.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<UUID, InvoiceBalance> lockInvoices(UUID businessId, Collection<UUID> invoiceIds) {
+        Map<UUID, InvoiceBalance> locked = new LinkedHashMap<>();
+        for (UUID invoiceId : invoiceIds.stream().sorted().distinct().toList()) {
+            if (repository.lockInvoice(businessId, invoiceId)) {
+                InvoiceRow row = repository.findInvoice(businessId, invoiceId).orElseThrow();
+                locked.put(invoiceId, new InvoiceBalance(row.id(), row.customerId(), row.number(),
+                        row.outstanding()));
+            }
+        }
+        return locked;
     }
 
     /** The invoice's outstanding amount under its lock; for credit notes and adjustments. */

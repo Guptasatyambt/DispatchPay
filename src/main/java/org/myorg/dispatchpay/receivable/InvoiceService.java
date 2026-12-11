@@ -108,7 +108,8 @@ public class InvoiceService {
 
     /**
      * Amounts in paise. {@code totalAmount = goodsAmount - discountAmount + chargesAmount};
-     * {@code outstandingAmount = totalAmount - creditedAmount - adjustedAmount}, from approved rows only.
+     * {@code outstandingAmount = totalAmount - creditedAmount - adjustedAmount - allocatedAmount}, from
+     * approved credits and active allocations of payments only.
      */
     public record InvoiceView(
             UUID id,
@@ -125,6 +126,7 @@ public class InvoiceService {
             long totalAmount,
             long creditedAmount,
             long adjustedAmount,
+            long allocatedAmount,
             long outstandingAmount,
             InvoiceStatus status,
             boolean overdue,
@@ -429,7 +431,7 @@ public class InvoiceService {
         return new InvoiceView(row.id(), row.kind(), row.source(), row.number(),
                 new CustomerView(row.customerId(), row.customerName()), row.invoiceDate(), row.dueDate(),
                 row.goodsAmount(), row.discountAmount(), charges, row.chargesAmount(), row.totalAmount(),
-                row.credited(), row.adjusted(), row.outstanding(), status(row), overdue(row, today(businessId)),
+                row.credited(), row.adjusted(), row.allocated(), row.outstanding(), status(row), overdue(row, today(businessId)),
                 row.reviewStatus(), row.reviewNote(), row.note(), links, credits, row.createdByMembershipId(),
                 row.createdAt(), row.updatedAt(), row.version());
     }

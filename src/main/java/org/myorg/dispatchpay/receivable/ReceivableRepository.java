@@ -21,14 +21,15 @@ import org.springframework.stereotype.Repository;
 
 /**
  * Invoices, credit notes and receivable adjustments of one business. Outstanding amounts are always
- * computed from the rows, never stored.
+ * computed from the rows, never stored, and include the payments and allocations kept by the payment
+ * module (tables {@code payment}, {@code payment_reversal}, {@code receivable_allocation}).
  */
 @Repository
 class ReceivableRepository {
 
     /**
      * Amounts in paise. {@code credited} and {@code adjusted} are the approved credit notes and
-     * adjustments against this invoice.
+     * adjustments against this invoice; {@code allocated} the active allocations of payments to it.
      */
     record InvoiceRow(
             UUID id,
@@ -45,6 +46,7 @@ class ReceivableRepository {
             long totalAmount,
             long credited,
             long adjusted,
+            long allocated,
             String note,
             ReviewStatus reviewStatus,
             String reviewNote,
@@ -55,7 +57,7 @@ class ReceivableRepository {
             long version) {
 
         long outstanding() {
-            return totalAmount - credited - adjusted;
+            return totalAmount - credited - adjusted - allocated;
         }
     }
 
@@ -141,7 +143,9 @@ class ReceivableRepository {
                        COALESCE((SELECT sum(n.amount) FROM credit_note n
                                  WHERE n.invoice_id = i.id AND n.status = 'APPROVED'), 0) AS credited,
                        COALESCE((SELECT sum(a.amount) FROM receivable_adjustment a
-                                 WHERE a.invoice_id = i.id AND a.status = 'APPROVED'), 0) AS adjusted
+                                 WHERE a.invoice_id = i.id AND a.status = 'APPROVED'), 0) AS adjusted,
+                       COALESCE((SELECT sum(l.amount) FROM receivable_allocation l
+                                 WHERE l.invoice_id = i.id AND l.status = 'ACTIVE'), 0) AS allocated
                 FROM invoice i
                 JOIN customer c ON c.business_id = i.business_id AND c.id = i.customer_id
                 WHERE i.business_id = :businessId
@@ -236,11 +240,11 @@ class ReceivableRepository {
         }
         if (filter.settled() != null) {
             sql.append(filter.settled()
-                    ? " AND x.total_amount - x.credited - x.adjusted = 0"
-                    : " AND x.total_amount - x.credited - x.adjusted > 0");
+                    ? " AND x.total_amount - x.credited - x.adjusted - x.allocated = 0"
+                    : " AND x.total_amount - x.credited - x.adjusted - x.allocated > 0");
         }
         if (filter.overdue()) {
-            sql.append(" AND x.due_date < :today AND x.total_amount - x.credited - x.adjusted > 0");
+            sql.append(" AND x.due_date < :today AND x.total_amount - x.credited - x.adjusted - x.allocated > 0");
         }
         if (filter.needsReview() != null) {
             sql.append(filter.needsReview() ? " AND x.review_status = 'NEEDS_REVIEW'" : " AND x.review_status = 'NONE'");
@@ -383,7 +387,10 @@ class ReceivableRepository {
                 .optional();
     }
 
-    /** What the customer owes: every invoice less every approved credit note and adjustment. */
+    /**
+     * What the customer owes: every invoice less every approved credit note and adjustment and every
+     * settled payment, allocated or not. Negative when they paid in advance.
+     */
     long customerBalance(UUID businessId, UUID customerId) {
         return jdbc.sql("""
                         SELECT COALESCE((SELECT sum(total_amount) FROM invoice
@@ -394,6 +401,9 @@ class ReceivableRepository {
                              - COALESCE((SELECT sum(amount) FROM receivable_adjustment
                                          WHERE business_id = :businessId AND customer_id = :customerId
                                            AND status = 'APPROVED'), 0)
+                             - COALESCE((SELECT sum(amount) FROM payment
+                                         WHERE business_id = :businessId AND customer_id = :customerId
+                                           AND status = 'SETTLED'), 0)
                         """)
                 .param("businessId", businessId)
                 .param("customerId", customerId)
@@ -640,7 +650,11 @@ class ReceivableRepository {
 
     // --- statements -------------------------------------------------------------------------------
 
-    /** Every debit and approved credit of the customer dated on or before {@code to}, oldest first. */
+    /**
+     * Every debit and credit of the customer dated on or before {@code to}, oldest first: invoices,
+     * approved credit notes and adjustments, payments received (reversed ones too) and, as debits,
+     * their reversals.
+     */
     List<EntryRow> entries(UUID businessId, UUID customerId, LocalDate to) {
         return jdbc.sql("""
                         SELECT kind AS type, id, number, invoice_date AS date, total_amount AS debit, 0 AS credit,
@@ -655,6 +669,14 @@ class ReceivableRepository {
                         SELECT 'ADJUSTMENT_' || type, id, number, adjustment_date, 0, amount, created_at
                         FROM receivable_adjustment WHERE business_id = :businessId AND customer_id = :customerId
                                                      AND status = 'APPROVED' AND adjustment_date <= :to
+                        UNION ALL
+                        SELECT kind || '_RECEIPT', id, number, received_on, 0, amount, created_at
+                        FROM payment WHERE business_id = :businessId AND customer_id = :customerId
+                                       AND received_on <= :to
+                        UNION ALL
+                        SELECT p.kind || '_RECEIPT_REVERSAL', r.id, p.number, r.reversed_on, p.amount, 0, r.created_at
+                        FROM payment_reversal r JOIN payment p ON p.id = r.payment_id
+                        WHERE r.business_id = :businessId AND p.customer_id = :customerId AND r.reversed_on <= :to
                         ORDER BY date, created_at, id
                         """)
                 .param("businessId", businessId)
@@ -684,6 +706,7 @@ class ReceivableRepository {
                 rs.getLong("total_amount"),
                 rs.getLong("credited"),
                 rs.getLong("adjusted"),
+                rs.getLong("allocated"),
                 rs.getString("note"),
                 ReviewStatus.valueOf(rs.getString("review_status")),
                 rs.getString("review_note"),

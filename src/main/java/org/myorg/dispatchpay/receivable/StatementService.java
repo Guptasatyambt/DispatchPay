@@ -17,17 +17,23 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * A customer's account over a period: what they owed before it, every invoice (debit) and approved
- * credit note or adjustment (credit) in it with the running balance, and what they owe at its end.
- * Pending or rejected credits never appear. Needs {@link Permission#CUSTOMER_RECEIVABLES_READ}.
- * Receipts and their allocations join the credits in M09/M10.
+ * A customer's account over a period: what they owed before it, every invoice (debit), approved
+ * credit note or adjustment (credit), payment received (credit) and payment reversal (debit) in it
+ * with the running balance, and what they owe at its end. Pending or rejected credits never appear.
+ * Allocations only move amounts between invoices, so they are not entries. Needs
+ * {@link Permission#CUSTOMER_RECEIVABLES_READ}.
  */
 @Service
 public class StatementService {
 
     /**
-     * @param type    {@code OPENING_BALANCE}, {@code INVOICE}, {@code CREDIT_NOTE} or
-     *                {@code ADJUSTMENT_<type>} (for example {@code ADJUSTMENT_TDS})
+     * @param type    {@code OPENING_BALANCE}, {@code INVOICE}, {@code CREDIT_NOTE},
+     *                {@code ADJUSTMENT_<type>} (for example {@code ADJUSTMENT_TDS}),
+     *                {@code <kind>_RECEIPT} or {@code <kind>_RECEIPT_REVERSAL} (for example
+     *                {@code CASH_RECEIPT}, {@code CHEQUE_RECEIPT} on the date a cheque cleared,
+     *                {@code BANK_CREDIT_RECEIPT} on the credit's date); a reversal
+     *                (a receipt reversed, a cleared cheque returned, a credit unassigned) carries its
+     *                receipt's number
      * @param balance owed after this entry
      */
     public record StatementEntry(LocalDate date, String type, UUID id, String number, long debit, long credit,

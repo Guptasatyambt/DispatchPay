@@ -27,4 +27,7 @@ public record RowError(String column, String code, String message) {
     public static final String INVALID_DATE = "INVALID_DATE";
     public static final String UNKNOWN_CUSTOMER = "UNKNOWN_CUSTOMER";
     public static final String COVERED_BY_OPENING_BALANCE = "COVERED_BY_OPENING_BALANCE";
+    public static final String OUT_OF_ORDER = "OUT_OF_ORDER";
+    public static final String BALANCE_MISMATCH = "BALANCE_MISMATCH";
+    public static final String BANK_ACCOUNT_UNAVAILABLE = "BANK_ACCOUNT_UNAVAILABLE";
 }

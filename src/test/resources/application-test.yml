@@ -1,6 +1,10 @@
 dispatchpay:
   scheduling:
     enabled: false
+  # Voice tests use the in-process StubExtractionClient (contract/examples); retries run without delay.
+  voice:
+    extraction-enabled: true
+    backoff: [0s, 0s, 0s]
   outbox:
     max-attempts: 3
     initial-backoff: 1m
