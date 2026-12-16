@@ -38,3 +38,6 @@ out/
 
 ### Local secrets ###
 .env
+project.docx
+~$roject.docx
+dispatchpay-private.pem
