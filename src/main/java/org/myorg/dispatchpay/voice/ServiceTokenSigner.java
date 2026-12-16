@@ -79,6 +79,10 @@ class ServiceTokenSigner {
     /** A P-256 private key from a {@code -----BEGIN PRIVATE KEY-----} (PKCS#8) PEM file. */
     static ECPrivateKey readKey(Path path) {
         try {
+            System.out.println("Path: " + path);
+            System.out.println("Absolute path: " + path.toAbsolutePath());
+            System.out.println("File exists: " + Files.exists(path));
+            System.out.println("Readable: " + Files.isReadable(path));
             String pem = Files.readString(path, StandardCharsets.US_ASCII);
             if (!pem.contains("BEGIN PRIVATE KEY")) {
                 throw new IllegalStateException("The signing key must be a PKCS#8 PEM (BEGIN PRIVATE KEY)");

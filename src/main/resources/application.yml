@@ -59,7 +59,7 @@ management:
       default: none
     web:
       exposure:
-        include: health
+        include: health,metrics
   endpoint:
     health:
       access: read-only
@@ -72,10 +72,13 @@ management:
         readiness:
           include: readinessState,db,objectStorage
 
+#logging:
+#  pattern:
+#    correlation: "[%X{correlationId:-}] "
 logging:
-  pattern:
-    correlation: "[%X{correlationId:-}] "
-
+  level:
+    root: INFO
+    org.myorg.dispatchpay: DEBUG
 dispatchpay:
   scheduling:
     enabled: true
@@ -83,7 +86,7 @@ dispatchpay:
     jwt:
       issuer: dispatchpay
       secret: ${JWT_SECRET}
-      access-token-ttl: 15m
+      access-token-ttl: 1d
     session:
       refresh-token-ttl: 30d
       max-lifetime: 90d

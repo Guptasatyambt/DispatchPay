@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditWriter;
+import org.myorg.dispatchpay.iam.access.AccessService;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.iam.access.Permission;
 import org.myorg.dispatchpay.platform.error.ApiException;
@@ -23,6 +24,8 @@ import org.myorg.dispatchpay.voice.VoiceCommandRepository.NewRevision;
 import org.myorg.dispatchpay.voice.VoiceCommandRepository.Outcome;
 import org.myorg.dispatchpay.voice.VoiceCommandRepository.RevisionRow;
 import org.myorg.dispatchpay.voice.VoiceIntentHandlers.Result;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -49,7 +52,7 @@ public class VoiceCommandService {
     public static final int ASR_VERSION_MAX = 100;
     public static final int ANSWERS_MAX = 30;
     static final String RESOURCE = "voice_command";
-
+    private static final Logger log = LoggerFactory.getLogger(VoiceCommandService.class);
     /** The locales the extraction contract accepts. */
     static final Set<String> LOCALES = Set.of("en-IN", "hi-IN", "as-IN", "bn-IN", "brx-IN", "doi-IN", "gu-IN",
             "kn-IN", "ks-IN", "kok-IN", "mai-IN", "ml-IN", "mni-IN", "mr-IN", "ne-IN", "or-IN", "pa-IN", "sa-IN",
@@ -172,6 +175,7 @@ public class VoiceCommandService {
         boolean enabled = properties.extractionEnabled();
         UUID id = UUID.randomUUID();
         try {
+            log.info(String.valueOf(enabled));
             repository.insert(new NewCommand(id, businessId, access.membershipId(), operation, transcript,
                     command.locale(), asrVersion, capturedAt, device, allowed,
                     enabled ? VoiceStatus.RECEIVED : VoiceStatus.FAILED, enabled ? null : "EXTRACTION_DISABLED",
