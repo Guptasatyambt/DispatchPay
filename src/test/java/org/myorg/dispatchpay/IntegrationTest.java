@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.myorg.dispatchpay.support.CapturingEmailSender;
 import org.myorg.dispatchpay.support.CapturingOtpSender;
+import org.myorg.dispatchpay.support.CapturingSmsProvider;
 import org.myorg.dispatchpay.support.RecordingEventHandler;
 import org.myorg.dispatchpay.support.WidgetService;
 import org.myorg.dispatchpay.voice.StubExtractionClient;
@@ -45,6 +46,9 @@ public abstract class IntegrationTest {
     @Autowired
     protected StubExtractionClient extractionStub;
 
+    @Autowired
+    protected CapturingSmsProvider smsProvider;
+
     @BeforeEach
     void resetState() {
         jdbc.sql("""
@@ -55,7 +59,7 @@ public abstract class IntegrationTest {
                          bank_account,
                          matching_decision, receivable_allocation, payment_reversal, payment,
                          payment_proof, payment_claim_invoice, payment_claim, payment_number,
-                         sync_change, sync_counter, notification, credit_note_line, receivable_adjustment, credit_note, receivable_number,
+                         sms_attempt, sms_delivery, reminder_rule, export_job, sync_change, sync_counter, notification, credit_note_line, receivable_adjustment, credit_note, receivable_number,
          invoice_line, invoice_dispatch_link,
                          invoice_charge, invoice, sales_return_line, sales_return, sales_return_number,
                          dispatch_reversal_line, dispatch_reversal, dispatch_number, dispatch_line, dispatch,
@@ -70,6 +74,7 @@ public abstract class IntegrationTest {
         otpSender.reset();
         emailSender.reset();
         extractionStub.reset();
+        smsProvider.reset();
     }
 
     protected long count(String table) {

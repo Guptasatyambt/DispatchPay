@@ -39,7 +39,7 @@ import org.springframework.web.method.HandlerMethod;
 import tools.jackson.databind.JsonNode;
 
 /**
- * OpenAPI description of the HTTP API, one group per module (M01–M09) plus {@code all}; M00's
+ * OpenAPI description of the HTTP API, one group per module (M01–M13) plus {@code all}; M00's
  * cross-cutting conventions are in the API description and shared components. Served at
  * {@code /v3/api-docs[/{group}]} and {@code /swagger-ui.html} only where
  * {@code springdoc.api-docs.enabled} is true.
@@ -86,14 +86,23 @@ class OpenApiConfig {
             "Voice transcripts turned into proposals by the private extraction service, clarified and confirmed by the"
                     + " member; nothing changes until confirmation.");
 
-    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11);
+    private static final ApiModule M12 = new ApiModule("m12-sync", "M12 Offline sync",
+            "Queued offline commands, the ordered change feed and paged snapshots of what a device may cache.");
+
+    private static final ApiModule M13 = new ApiModule("m13-reports", "M13 Reports, exports & reminders",
+            "Receivables reports as of a date, their CSV exports, SMS payment reminder rules, consent and quiet hours,"
+                    + " and notifications (in-app messages and SMS delivery status).");
+
+    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11,
+            M12, M13);
 
     /** Top-level package under {@code org.myorg.dispatchpay} → module. */
     private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.ofEntries(
             Map.entry("iam", M01), Map.entry("audit", M02), Map.entry("godown", M03), Map.entry("catalog", M03),
             Map.entry("customer", M03), Map.entry("imports", M04), Map.entry("stock", M05),
             Map.entry("order", M06), Map.entry("dispatch", M07), Map.entry("receivable", M08),
-            Map.entry("payment", M09), Map.entry("voice", M11));
+            Map.entry("payment", M09), Map.entry("voice", M11), Map.entry("sync", M12), Map.entry("report", M13),
+            Map.entry("reminder", M13), Map.entry("notification", M13));
 
     /** Controllers that live outside their module's package. */
     private static final Map<String, ApiModule> MODULE_BY_CONTROLLER = Map.of(
@@ -198,6 +207,16 @@ class OpenApiConfig {
     @Bean
     GroupedOpenApi m11Apis() {
         return group(M11);
+    }
+
+    @Bean
+    GroupedOpenApi m12Apis() {
+        return group(M12);
+    }
+
+    @Bean
+    GroupedOpenApi m13Apis() {
+        return group(M13);
     }
 
     /**
