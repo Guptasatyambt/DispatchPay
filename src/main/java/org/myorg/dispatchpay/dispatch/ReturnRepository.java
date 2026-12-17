@@ -300,4 +300,12 @@ class ReturnRepository {
                 rs.getBigDecimal("restocked_quantity"),
                 reason == null ? null : WriteOffReason.valueOf(reason));
     }
+
+    /** The business a {@code sales_return} id belongs to, if the id is taken. */
+    Optional<UUID> businessOf(UUID id) {
+        return jdbc.sql("SELECT business_id FROM sales_return WHERE id = :id")
+                .param("id", id)
+                .query(UUID.class)
+                .optional();
+    }
 }

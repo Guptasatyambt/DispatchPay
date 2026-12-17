@@ -86,7 +86,7 @@ dispatchpay:
     jwt:
       issuer: dispatchpay
       secret: ${JWT_SECRET}
-      access-token-ttl: 1d
+      access-token-ttl: 30m
     session:
       refresh-token-ttl: 30d
       max-lifetime: 90d
@@ -117,6 +117,29 @@ dispatchpay:
   idempotency:
     retention: 24h
     cleanup-interval: 1h
+  # Offline sync (M12): changes are kept this long; an older device cursor must resync from a snapshot.
+  sync:
+    change-retention: 30d
+    cleanup-interval: 1h
+  # Report exports (M13.S02): CSV files are kept this long in private storage; links live download-url-ttl.
+  exports:
+    retention: 7d
+    download-url-ttl: 5m
+    poll-interval: 5s
+    lease: 5m
+  # SMS payment reminders (M13.S03). Nothing is planned or sent unless enabled; delivery is disabled
+  # (every message refused), http (MSG91-style flow API) or log (dev profile only).
+  reminders:
+    enabled: ${DISPATCHPAY_REMINDERS_ENABLED:false}
+    plan-interval: 15m
+    send-interval: 30s
+    lease: 2m
+  sms:
+    delivery: ${DISPATCHPAY_SMS_DELIVERY:disabled}
+    url: ${DISPATCHPAY_SMS_URL:https://control.msg91.com/api/v5/flow}
+    auth-key: ${DISPATCHPAY_SMS_AUTH_KEY:}
+    sender-id: ${DISPATCHPAY_SMS_SENDER_ID:}
+    timeout: 10s
   outbox:
     poll-interval: 1s
     batch-size: 50

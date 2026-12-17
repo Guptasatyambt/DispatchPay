@@ -51,7 +51,8 @@ public class ReturnController {
             @NotNull UUID dispatchId,
             @Size(max = DispatchService.NOTE_MAX) String note,
             String creditNoteDecision,
-            @Size(max = DispatchService.MAX_LINES) List<@NotNull LineRequest> lines) {
+            @Size(max = DispatchService.MAX_LINES) List<@NotNull LineRequest> lines,
+            UUID id) {
     }
 
     /**
@@ -69,7 +70,7 @@ public class ReturnController {
             @Size(max = DispatchService.MAX_LINES) List<@NotNull InspectionLineRequest> lines) {
     }
 
-    record RecordPayload(UUID businessId, NewReturn command) {
+    record RecordPayload(UUID businessId, UUID id, NewReturn command) {
     }
 
     record InspectPayload(UUID businessId, UUID returnId, InspectCommand command, long version) {
@@ -122,15 +123,34 @@ public class ReturnController {
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody RecordReturnRequest body,
             BusinessAccess access) {
-        NewReturn command = new NewReturn(body.dispatchId(), body.note(), decision(body.creditNoteDecision()),
-                body.lines() == null ? null : body.lines().stream()
-                        .map(line -> new LineInput(line.dispatchLineId(), line.quantity()))
-                        .toList());
+        NewReturn command = toNewReturn(body);
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "returns.record",
-                idempotencyKey, new RecordPayload(access.businessId(), command));
+                idempotencyKey, new RecordPayload(access.businessId(), body.id(), command));
         return idempotentExecutor
-                .execute(request, ReturnView.class, () -> returnService.record(access, command))
+                .execute(request, ReturnView.class, () -> returnService.record(access, command, body.id()))
                 .toResponse(HttpStatus.CREATED);
+    }
+
+    /** The command of a record request; offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    static NewReturn toNewReturn(RecordReturnRequest body) {
+        return new NewReturn(body.dispatchId(), body.note(), decision(body.creditNoteDecision()),
+                body.lines() == null ? null : body.lines().stream()
+                        .map(line -> line == null ? null : new LineInput(line.dispatchLineId(), line.quantity()))
+                        .toList());
+    }
+
+    /** The command of an inspect request; offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    static InspectCommand toInspectCommand(InspectRequest body) {
+        return new InspectCommand(body.note(), decision(body.creditNoteDecision()),
+                body.lines() == null ? null : body.lines().stream()
+                        .map(line -> line == null ? null : new InspectionLineInput(line.returnLineId(),
+                                line.restockQuantity(), line.writeOffReason() == null
+                                        || line.writeOffReason().isBlank() ? null
+                                        : DispatchController.constant(WriteOffReason.class, "writeOffReason",
+                                                line.writeOffReason())))
+                        .toList());
     }
 
     /**
@@ -145,13 +165,7 @@ public class ReturnController {
             BusinessAccess access) {
         UUID returnId = parse(id);
         long version = body.version();
-        InspectCommand command = new InspectCommand(body.note(), decision(body.creditNoteDecision()),
-                body.lines() == null ? null : body.lines().stream()
-                        .map(line -> new InspectionLineInput(line.returnLineId(), line.restockQuantity(),
-                                line.writeOffReason() == null || line.writeOffReason().isBlank() ? null
-                                        : DispatchController.constant(WriteOffReason.class, "writeOffReason",
-                                                line.writeOffReason())))
-                        .toList());
+        InspectCommand command = toInspectCommand(body);
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "returns.inspect",
                 idempotencyKey, new InspectPayload(access.businessId(), returnId, command, version));
         return idempotentExecutor

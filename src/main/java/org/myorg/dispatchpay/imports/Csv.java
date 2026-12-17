@@ -8,7 +8,7 @@ import java.util.List;
  * doubled), records ending in CRLF or LF. Quoted values may span lines; record numbers count
  * records, so they match spreadsheet rows.
  */
-final class Csv {
+public final class Csv {
 
     /** Byte-order mark some spreadsheet programs write first; Excel also needs it to read UTF-8. */
     static final char BOM = '﻿';
@@ -100,7 +100,7 @@ final class Csv {
      * CSV text for {@code rows}, starting with a byte-order mark, every cell {@link #sanitize
      * sanitized} for spreadsheets.
      */
-    static String write(List<List<String>> rows) {
+    public static String write(List<List<String>> rows) {
         StringBuilder out = new StringBuilder().append(BOM);
         for (List<String> row : rows) {
             for (int i = 0; i < row.size(); i++) {

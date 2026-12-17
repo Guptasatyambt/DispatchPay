@@ -530,4 +530,12 @@ class DispatchRepository {
         Timestamp value = rs.getTimestamp(column);
         return value == null ? null : value.toInstant();
     }
+
+    /** The business a {@code dispatch} id belongs to, if the id is taken. */
+    Optional<UUID> businessOf(UUID id) {
+        return jdbc.sql("SELECT business_id FROM dispatch WHERE id = :id")
+                .param("id", id)
+                .query(UUID.class)
+                .optional();
+    }
 }

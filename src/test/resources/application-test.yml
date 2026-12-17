@@ -11,6 +11,9 @@ dispatchpay:
   # Tests capture emails instead (CapturingEmailSender); the dev-only console sender is not loaded.
   email:
     delivery: log
+  # Tests send SMS through CapturingSmsProvider; no real provider bean is loaded.
+  sms:
+    delivery: test
   invitation:
     link-base-url: https://dispatchpay.test/invite
     token-secret: test-only-invitation-secret-0123456789abcdef

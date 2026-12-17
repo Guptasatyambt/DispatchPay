@@ -126,6 +126,15 @@ public class StockController {
         return stockService.movements(access, query, cursor, size);
     }
 
+    /** The command of an inward request; offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    static InwardCommand toInwardCommand(InwardRequest body) {
+        StockMovementType source = body.source() == null || body.source().isBlank()
+                ? StockMovementType.INWARD
+                : constant(StockMovementType.class, "source", body.source());
+        return new InwardCommand(body.godownId(), source, body.reference(), body.note(), lines(body.lines()));
+    }
+
     /**
      * Posts an inward stock document (source {@code INWARD} by default, or {@code OPENING}); requires
      * {@code STOCK_INWARD}. Returns {@code 201}.
@@ -135,11 +144,7 @@ public class StockController {
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody InwardRequest body,
             BusinessAccess access) {
-        StockMovementType source = body.source() == null || body.source().isBlank()
-                ? StockMovementType.INWARD
-                : constant(StockMovementType.class, "source", body.source());
-        InwardCommand command = new InwardCommand(body.godownId(), source, body.reference(), body.note(),
-                lines(body.lines()));
+        InwardCommand command = toInwardCommand(body);
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "stock.inward",
                 idempotencyKey, new InwardPayload(access.businessId(), command));
         return idempotentExecutor

@@ -1,6 +1,7 @@
 package org.myorg.dispatchpay.receivable;
 
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -12,12 +13,14 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditWriter;
+import org.myorg.dispatchpay.catalog.ProductRules;
 import org.myorg.dispatchpay.dispatch.DispatchService;
 import org.myorg.dispatchpay.dispatch.DispatchService.InvoiceableDispatch;
 import org.myorg.dispatchpay.dispatch.DispatchStatus;
@@ -33,6 +36,7 @@ import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditRow;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditTable;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.CustomerRef;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.InvoiceFilter;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.InvoiceLineRow;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.InvoiceRow;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.NewInvoice;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.Position;
@@ -43,10 +47,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Invoices of the selected business. DispatchPay does not issue invoices: they come from the
- * external accounting system, by import or entered when a dispatch (challan) is linked to one. An
- * invoice is its goods amount less a discount plus its charges (tax and others); what is still owed
- * on it is always derived from approved credit notes and adjustments. Reading needs
+ * Invoices of the selected business: issued by DispatchPay (one per confirmed dispatch, or entered
+ * by hand with lines, see {@link IssuedInvoices}), or from the external accounting system, by import
+ * or entered when a dispatch (challan) is linked to one. An invoice is its goods amount less a
+ * discount plus tax and charges; what is still owed on it is always derived from approved credit
+ * notes, adjustments and allocations. Reading needs
  * {@link Permission#INVOICE_READ}; linking, opening balances and clearing reviews need
  * {@link Permission#INVOICE_MANAGE}. Invoices belong to customers, not godowns.
  */
@@ -82,9 +87,12 @@ public class InvoiceService {
             Boolean needsReview, String number, LocalDate dateFrom, LocalDate dateTo, UUID dispatchId) {
     }
 
-    /** {@code SETTLED} once nothing is outstanding. */
+    /**
+     * {@code PRICE_PENDING}: an issued invoice with lines still to price, owed nowhere yet;
+     * {@code SETTLED} once nothing is outstanding.
+     */
     public enum InvoiceStatus {
-        OPEN, SETTLED
+        PRICE_PENDING, OPEN, SETTLED
     }
 
     // --- views ------------------------------------------------------------------------------------
@@ -97,6 +105,33 @@ public class InvoiceService {
     public record ChargeView(ChargeType type, String label, long amount) {
     }
 
+    /**
+     * A line of an invoice DispatchPay issued. Quantities in {@code unit} except {@code baseQuantity};
+     * money in paise per {@code unit}, {@code null} while unpriced.
+     *
+     * @param dispatchLineId the dispatch line it bills; {@code null} on an invoice entered by hand
+     */
+    public record InvoiceLineView(
+            int line,
+            UUID id,
+            UUID productId,
+            String sku,
+            String productName,
+            UUID dispatchLineId,
+            BigDecimal quantity,
+            String unit,
+            BigDecimal unitFactor,
+            BigDecimal baseQuantity,
+            String baseUnit,
+            Long unitPrice,
+            BigDecimal discountPercent,
+            BigDecimal taxRate,
+            Long amount,
+            Long discountAmount,
+            Long taxAmount,
+            Long totalAmount) {
+    }
+
     public record DispatchLinkView(UUID dispatchId, String dispatchNumber, UUID linkedByMembershipId,
             Instant linkedAt) {
     }
@@ -107,9 +142,14 @@ public class InvoiceService {
     }
 
     /**
-     * Amounts in paise. {@code totalAmount = goodsAmount - discountAmount + chargesAmount};
-     * {@code outstandingAmount = totalAmount - creditedAmount - adjustedAmount - allocatedAmount}, from
-     * approved credits and active allocations of payments only.
+     * Amounts in paise. {@code totalAmount = goodsAmount - discountAmount + taxAmount + chargesAmount}
+     * ({@code taxAmount} is the tax of the lines); {@code outstandingAmount = totalAmount - creditedAmount
+     * - adjustedAmount - allocatedAmount}, from approved credits and active allocations of payments
+     * only. While {@code PRICE_PENDING} the amounts cover the priced lines only and nothing is
+     * outstanding.
+     *
+     * @param lines         of an invoice DispatchPay issued ({@code source} DISPATCH or ISSUED); empty otherwise
+     * @param unpricedLines lines with a quantity and no price yet
      */
     public record InvoiceView(
             UUID id,
@@ -121,6 +161,7 @@ public class InvoiceService {
             LocalDate dueDate,
             long goodsAmount,
             long discountAmount,
+            long taxAmount,
             List<ChargeView> charges,
             long chargesAmount,
             long totalAmount,
@@ -133,6 +174,8 @@ public class InvoiceService {
             ReviewStatus reviewStatus,
             String reviewNote,
             String note,
+            List<InvoiceLineView> lines,
+            int unpricedLines,
             List<DispatchLinkView> dispatches,
             List<CreditRef> credits,
             UUID createdByMembershipId,
@@ -166,19 +209,43 @@ public class InvoiceService {
 
     private final ReceivableRepository repository;
     private final Receivables receivables;
+    private final IssuedInvoices issued;
     private final DispatchService dispatches;
     private final OrderService orders;
     private final AuditWriter audit;
     private final Clock clock;
 
-    public InvoiceService(ReceivableRepository repository, Receivables receivables, DispatchService dispatches,
-            OrderService orders, AuditWriter audit, Clock clock) {
+    public InvoiceService(ReceivableRepository repository, Receivables receivables, IssuedInvoices issued,
+            DispatchService dispatches, OrderService orders, AuditWriter audit, Clock clock) {
         this.repository = repository;
         this.receivables = receivables;
+        this.issued = issued;
         this.dispatches = dispatches;
         this.orders = orders;
         this.audit = audit;
         this.clock = clock;
+    }
+
+    // --- issued invoices --------------------------------------------------------------------------
+
+    /**
+     * Issues an invoice entered by hand, numbered like dispatch invoices. Without prices it stays
+     * {@code PRICE_PENDING}. Runs inside the idempotent command's transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InvoiceView create(BusinessAccess access, IssuedInvoices.IssueCommand command) {
+        UUID id = issued.create(access, command);
+        return view(access.businessId(), repository.findInvoice(access.businessId(), id).orElseThrow());
+    }
+
+    /**
+     * Prices a {@code PRICE_PENDING} invoice; it turns {@code OPEN} once every line is priced. Runs
+     * inside the idempotent command's transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public InvoiceView price(BusinessAccess access, UUID id, IssuedInvoices.PricingCommand command) {
+        issued.price(access, id, command);
+        return view(access.businessId(), repository.findInvoice(access.businessId(), id).orElseThrow());
     }
 
     // --- M08.S02 link a dispatch ------------------------------------------------------------------
@@ -188,7 +255,8 @@ public class InvoiceService {
      * number when the number is known), or a new external invoice. A number that exists is never
      * created again, so linking challans never duplicates an invoice; an invoice may bill several
      * dispatches and a dispatch may be billed by several invoices. Linking the same pair again changes
-     * nothing. Runs inside the idempotent command's transaction.
+     * nothing. A dispatch DispatchPay invoiced itself cannot be linked ({@code 409}), and an invoice it
+     * issued bills only its own dispatch. Runs inside the idempotent command's transaction.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public InvoiceView link(BusinessAccess access, UUID dispatchId, LinkCommand command) {
@@ -201,6 +269,12 @@ public class InvoiceService {
         if (dispatch.status() != DispatchStatus.CONFIRMED) {
             throw new ApiException(ErrorCode.INVALID_DISPATCH_STATE,
                     "Only a confirmed dispatch can be invoiced; this one is " + dispatch.status());
+        }
+        Optional<UUID> own = repository.issuedInvoiceOfDispatch(businessId, dispatch.id());
+        if (own.isPresent()) {
+            throw new ApiException(ErrorCode.CONFLICT, "Dispatch " + dispatch.number() + " was invoiced automatically"
+                    + " by invoice " + repository.findInvoice(businessId, own.get()).orElseThrow().number()
+                    + " when it was confirmed");
         }
         InvoiceRow invoice;
         boolean created = false;
@@ -223,6 +297,9 @@ public class InvoiceService {
         }
         if (invoice.kind() != InvoiceKind.INVOICE) {
             throw invalid("An opening balance cannot bill a dispatch");
+        }
+        if (invoice.source().issued()) {
+            throw invalid("Invoice " + invoice.number() + " was issued by DispatchPay and bills only its own lines");
         }
         if (!invoice.customerId().equals(dispatch.customerId())) {
             throw invalid("Invoice " + invoice.number() + " is of another customer than dispatch "
@@ -390,9 +467,9 @@ public class InvoiceService {
         UUID businessId = access.businessId();
         Position after = cursor == null || cursor.isBlank() ? null : decodeCursor(cursor);
         String number = query.number() == null || query.number().isBlank() ? null : query.number().strip();
-        Boolean settled = query.status() == null ? null : query.status() == InvoiceStatus.SETTLED;
+        String status = query.status() == null ? null : query.status().name();
         List<InvoiceRow> rows = repository.searchInvoices(businessId, new InvoiceFilter(query.customerId(),
-                query.kind(), settled, query.overdue(), today(businessId), query.needsReview(), number,
+                query.kind(), status, query.overdue(), today(businessId), query.needsReview(), number,
                 query.dateFrom(), query.dateTo(), query.dispatchId()), after, size + 1);
         boolean more = rows.size() > size;
         List<InvoiceRow> page = more ? rows.subList(0, size) : rows;
@@ -412,10 +489,26 @@ public class InvoiceService {
     }
 
     InvoiceView view(UUID businessId, InvoiceRow row) {
-        List<ChargeView> charges = repository.findCharges(businessId, List.of(row.id()))
-                .getOrDefault(row.id(), List.of()).stream()
+        List<ChargeRow> chargeRows = repository.findCharges(businessId, List.of(row.id()))
+                .getOrDefault(row.id(), List.of());
+        List<ChargeView> charges = chargeRows.stream()
                 .map(charge -> new ChargeView(charge.type(), charge.label(), charge.amount()))
                 .toList();
+        List<InvoiceLineRow> lineRows = repository.findInvoiceLines(businessId, List.of(row.id()))
+                .getOrDefault(row.id(), List.of());
+        List<InvoiceLineView> lines = lineRows.stream()
+                .map(line -> new InvoiceLineView(line.lineNo(), line.id(), line.productId(), line.sku(),
+                        line.productName(), line.dispatchLineId(), ProductRules.plain(line.quantity()), line.unit(),
+                        ProductRules.plain(line.unitFactor()), ProductRules.plain(line.baseQuantity()), line.baseUnit(),
+                        line.unitPrice(), line.discountPercent(), line.taxRate(), line.amount(), line.discountAmount(),
+                        line.taxAmount(), line.amount() == null ? null
+                                : line.amount() - line.discountAmount() + line.taxAmount()))
+                .toList();
+        IssuedInvoices.Totals totals = IssuedInvoices.totals(lineRows, chargeRows);
+        long goods = row.pricePending() ? totals.goods() : row.goodsAmount();
+        long discount = row.pricePending() ? totals.discount() : row.discountAmount();
+        long tax = row.pricePending() ? totals.tax() : row.taxAmount();
+        long chargesAmount = row.pricePending() ? totals.charges() : row.chargesAmount();
         List<DispatchLinkView> links = repository.findLinksOfInvoice(businessId, row.id()).stream()
                 .map(link -> new DispatchLinkView(link.dispatchId(), link.dispatchNumber(),
                         link.linkedByMembershipId(), link.linkedAt()))
@@ -430,13 +523,16 @@ public class InvoiceService {
         }
         return new InvoiceView(row.id(), row.kind(), row.source(), row.number(),
                 new CustomerView(row.customerId(), row.customerName()), row.invoiceDate(), row.dueDate(),
-                row.goodsAmount(), row.discountAmount(), charges, row.chargesAmount(), row.totalAmount(),
+                goods, discount, tax, charges, chargesAmount, goods - discount + tax + chargesAmount,
                 row.credited(), row.adjusted(), row.allocated(), row.outstanding(), status(row), overdue(row, today(businessId)),
-                row.reviewStatus(), row.reviewNote(), row.note(), links, credits, row.createdByMembershipId(),
-                row.createdAt(), row.updatedAt(), row.version());
+                row.reviewStatus(), row.reviewNote(), row.note(), lines, totals.unpriced(), links, credits,
+                row.createdByMembershipId(), row.createdAt(), row.updatedAt(), row.version());
     }
 
     private static InvoiceStatus status(InvoiceRow row) {
+        if (row.pricePending()) {
+            return InvoiceStatus.PRICE_PENDING;
+        }
         return row.outstanding() == 0 ? InvoiceStatus.SETTLED : InvoiceStatus.OPEN;
     }
 
@@ -451,7 +547,7 @@ public class InvoiceService {
 
     // --- validation -------------------------------------------------------------------------------
 
-    private static List<ChargeRow> charges(List<ChargeInput> inputs) {
+    static List<ChargeRow> charges(List<ChargeInput> inputs) {
         if (inputs == null) {
             return List.of();
         }

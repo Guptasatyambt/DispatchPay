@@ -65,7 +65,12 @@ public class DispatchDrafts {
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID create(UUID businessId, UUID membershipId, UUID customerId, UUID godownId, UUID orderId,
             DispatchDetails details, List<DraftLine> lines, Instant now) {
-        UUID id = UUID.randomUUID();
+        return create(UUID.randomUUID(), businessId, membershipId, customerId, godownId, orderId, details, lines, now);
+    }
+
+    /** As {@link #create(UUID, UUID, UUID, UUID, UUID, DispatchDetails, List, Instant)}, with the given id. */
+    UUID create(UUID id, UUID businessId, UUID membershipId, UUID customerId, UUID godownId, UUID orderId,
+            DispatchDetails details, List<DraftLine> lines, Instant now) {
         dispatches.insertDraft(id, businessId, customerId, godownId, orderId, details, membershipId, now);
         insertLines(businessId, id, lines);
         Map<String, AuditChange> changes = new LinkedHashMap<>();

@@ -1,5 +1,6 @@
 package org.myorg.dispatchpay.receivable;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -8,6 +9,7 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,6 +32,7 @@ class ReceivableRepository {
     /**
      * Amounts in paise. {@code credited} and {@code adjusted} are the approved credit notes and
      * adjustments against this invoice; {@code allocated} the active allocations of payments to it.
+     * While {@code pricePending} every amount is 0: the invoice is owed nowhere yet.
      */
     record InvoiceRow(
             UUID id,
@@ -42,8 +45,10 @@ class ReceivableRepository {
             LocalDate dueDate,
             long goodsAmount,
             long discountAmount,
+            long taxAmount,
             long chargesAmount,
             long totalAmount,
+            boolean pricePending,
             long credited,
             long adjusted,
             long allocated,
@@ -90,6 +95,7 @@ class ReceivableRepository {
             UUID invoiceId,
             String invoiceNumber,
             UUID returnId,
+            String source,
             String type,
             long amount,
             LocalDate date,
@@ -108,7 +114,8 @@ class ReceivableRepository {
     }
 
     /** Filters of {@link #searchInvoices}; {@code null} fields do not filter. Dates are inclusive. */
-    record InvoiceFilter(UUID customerId, InvoiceKind kind, Boolean settled, boolean overdue, LocalDate today,
+    /** @param status {@code PRICE_PENDING}, {@code OPEN} (owed) or {@code SETTLED} */
+    record InvoiceFilter(UUID customerId, InvoiceKind kind, String status, boolean overdue, LocalDate today,
             Boolean needsReview, String numberPrefix, LocalDate dateFrom, LocalDate dateTo, UUID dispatchId) {
     }
 
@@ -137,8 +144,8 @@ class ReceivableRepository {
     private static final String INVOICE_SELECT = """
             SELECT * FROM (
                 SELECT i.id, i.business_id, i.customer_id, c.name AS customer_name, i.kind, i.source, i.number,
-                       i.invoice_date, i.due_date, i.goods_amount, i.discount_amount, i.charges_amount,
-                       i.total_amount, i.note, i.review_status, i.review_note, i.import_id,
+                       i.invoice_date, i.due_date, i.goods_amount, i.discount_amount, i.tax_amount,
+                       i.charges_amount, i.total_amount, i.status, i.note, i.review_status, i.review_note, i.import_id,
                        i.created_by_membership_id, i.created_at, i.updated_at, i.version,
                        COALESCE((SELECT sum(n.amount) FROM credit_note n
                                  WHERE n.invoice_id = i.id AND n.status = 'APPROVED'), 0) AS credited,
@@ -238,10 +245,12 @@ class ReceivableRepository {
         if (filter.kind() != null) {
             sql.append(" AND x.kind = :kind");
         }
-        if (filter.settled() != null) {
-            sql.append(filter.settled()
-                    ? " AND x.total_amount - x.credited - x.adjusted - x.allocated = 0"
-                    : " AND x.total_amount - x.credited - x.adjusted - x.allocated > 0");
+        if (filter.status() != null) {
+            sql.append(switch (filter.status()) {
+                case "PRICE_PENDING" -> " AND x.status = 'PRICE_PENDING'";
+                case "SETTLED" -> " AND x.status = 'OPEN' AND x.total_amount - x.credited - x.adjusted - x.allocated = 0";
+                default -> " AND x.status = 'OPEN' AND x.total_amount - x.credited - x.adjusted - x.allocated > 0";
+            });
         }
         if (filter.overdue()) {
             sql.append(" AND x.due_date < :today AND x.total_amount - x.credited - x.adjusted - x.allocated > 0");
@@ -561,7 +570,7 @@ class ReceivableRepository {
 
     private static String creditSelect(CreditTable table) {
         return "SELECT t.id, t.number, t.customer_id, c.name AS customer_name, t.invoice_id, i.number AS invoice_number,"
-                + (table == CreditTable.CREDIT_NOTE ? " t.return_id," : " NULL::uuid AS return_id,")
+                + (table == CreditTable.CREDIT_NOTE ? " t.return_id, t.source," : " NULL::uuid AS return_id, 'MANUAL' AS source,")
                 + " t." + table.typeColumn + " AS type, t.amount, t." + table.dateColumn + " AS date, t.note, t.status,"
                 + " t.created_by_membership_id, t.created_at, t.decided_by_membership_id, t.decided_at,"
                 + " t.decision_note, t.version"
@@ -648,6 +657,416 @@ class ReceivableRepository {
                 .single();
     }
 
+    // --- issued invoices (DISPATCH and ISSUED) -----------------------------------------------------
+
+    /**
+     * A line of an issued invoice. Quantities in {@code unit} except {@code baseQuantity}; money in
+     * paise, {@code null} while unpriced.
+     */
+    record InvoiceLineRow(
+            UUID id,
+            UUID invoiceId,
+            int lineNo,
+            UUID productId,
+            String sku,
+            String productName,
+            String baseUnit,
+            UUID dispatchLineId,
+            BigDecimal quantity,
+            String unit,
+            BigDecimal unitFactor,
+            BigDecimal baseQuantity,
+            Long unitPrice,
+            BigDecimal discountPercent,
+            BigDecimal taxRate,
+            Long amount,
+            Long discountAmount,
+            Long taxAmount) {
+    }
+
+    /** An issued invoice's header; its amounts are 0 while {@code pricePending}. */
+    record NewIssuedInvoice(UUID id, UUID customerId, InvoiceSource source, String number, LocalDate invoiceDate,
+            LocalDate dueDate, boolean pricePending, long goodsAmount, long discountAmount, long taxAmount,
+            long chargesAmount, List<ChargeRow> charges, String note) {
+    }
+
+    /** A return inspected with a credit note REQUIRED that has none built yet. */
+    record ReturnAwaitingCredit(UUID id, String number, UUID dispatchId, String dispatchNumber, UUID customerId,
+            Instant inspectedAt) {
+    }
+
+    /** A returned line: {@code quantity} in {@code unit}. */
+    record ReturnedLineRow(UUID returnLineId, UUID dispatchLineId, BigDecimal quantity, String unit,
+            BigDecimal baseQuantity) {
+    }
+
+    /** A line of a credit note built from a return; money in paise. */
+    record CreditLineRow(
+            UUID id,
+            UUID creditNoteId,
+            int lineNo,
+            UUID invoiceLineId,
+            UUID returnLineId,
+            UUID productId,
+            String sku,
+            String productName,
+            BigDecimal quantity,
+            String unit,
+            BigDecimal baseQuantity,
+            long unitPrice,
+            String priceUnit,
+            BigDecimal priceFactor,
+            BigDecimal discountPercent,
+            BigDecimal taxRate,
+            long amount,
+            long discountAmount,
+            long taxAmount) {
+
+        long total() {
+            return amount - discountAmount + taxAmount;
+        }
+    }
+
+    void insertIssuedInvoice(UUID businessId, NewIssuedInvoice invoice, UUID membershipId, Instant now) {
+        jdbc.sql("""
+                        INSERT INTO invoice (id, business_id, customer_id, kind, source, number, invoice_date, due_date,
+                                             goods_amount, discount_amount, tax_amount, charges_amount, total_amount,
+                                             status, note, created_by_membership_id, created_at, updated_at)
+                        VALUES (:id, :businessId, :customerId, 'INVOICE', :source, :number, :invoiceDate, :dueDate,
+                                :goods, :discount, :tax, :charges, :total, :status, :note, :membershipId, :now, :now)
+                        """)
+                .param("id", invoice.id())
+                .param("businessId", businessId)
+                .param("customerId", invoice.customerId())
+                .param("source", invoice.source().name())
+                .param("number", invoice.number())
+                .param("invoiceDate", invoice.invoiceDate())
+                .param("dueDate", invoice.dueDate())
+                .param("goods", invoice.goodsAmount())
+                .param("discount", invoice.discountAmount())
+                .param("tax", invoice.taxAmount())
+                .param("charges", invoice.chargesAmount())
+                .param("total", invoice.goodsAmount() - invoice.discountAmount() + invoice.taxAmount()
+                        + invoice.chargesAmount())
+                .param("status", invoice.pricePending() ? "PRICE_PENDING" : "OPEN")
+                .param("note", invoice.note())
+                .param("membershipId", membershipId)
+                .param("now", Timestamp.from(now))
+                .update();
+        insertCharges(businessId, invoice.id(), invoice.charges());
+    }
+
+    void replaceCharges(UUID businessId, UUID invoiceId, List<ChargeRow> charges) {
+        jdbc.sql("DELETE FROM invoice_charge WHERE business_id = :businessId AND invoice_id = :invoiceId")
+                .param("businessId", businessId)
+                .param("invoiceId", invoiceId)
+                .update();
+        insertCharges(businessId, invoiceId, charges);
+    }
+
+    private void insertCharges(UUID businessId, UUID invoiceId, List<ChargeRow> charges) {
+        for (int i = 0; i < charges.size(); i++) {
+            ChargeRow charge = charges.get(i);
+            jdbc.sql("""
+                            INSERT INTO invoice_charge (invoice_id, business_id, position, type, label, amount)
+                            VALUES (:invoiceId, :businessId, :position, :type, :label, :amount)
+                            """)
+                    .param("invoiceId", invoiceId)
+                    .param("businessId", businessId)
+                    .param("position", i + 1)
+                    .param("type", charge.type().name())
+                    .param("label", charge.label())
+                    .param("amount", charge.amount())
+                    .update();
+        }
+    }
+
+    void insertInvoiceLine(UUID businessId, InvoiceLineRow line) {
+        jdbc.sql("""
+                        INSERT INTO invoice_line (id, business_id, invoice_id, line_no, product_id, dispatch_line_id,
+                                                  quantity, unit, unit_factor, base_quantity, unit_price,
+                                                  discount_percent, tax_rate, amount, discount_amount, tax_amount)
+                        VALUES (:id, :businessId, :invoiceId, :lineNo, :productId, :dispatchLineId, :quantity, :unit,
+                                :unitFactor, :baseQuantity, :unitPrice, :discountPercent, :taxRate, :amount,
+                                :discountAmount, :taxAmount)
+                        """)
+                .param("id", line.id())
+                .param("businessId", businessId)
+                .param("invoiceId", line.invoiceId())
+                .param("lineNo", line.lineNo())
+                .param("productId", line.productId())
+                .param("dispatchLineId", line.dispatchLineId())
+                .param("quantity", line.quantity())
+                .param("unit", line.unit())
+                .param("unitFactor", line.unitFactor())
+                .param("baseQuantity", line.baseQuantity())
+                .param("unitPrice", line.unitPrice())
+                .param("discountPercent", line.discountPercent())
+                .param("taxRate", line.taxRate())
+                .param("amount", line.amount())
+                .param("discountAmount", line.discountAmount())
+                .param("taxAmount", line.taxAmount())
+                .update();
+    }
+
+    /** Rewrites a line's quantities, price terms and amounts. */
+    void updateInvoiceLine(InvoiceLineRow line) {
+        jdbc.sql("""
+                        UPDATE invoice_line SET quantity = :quantity, base_quantity = :baseQuantity,
+                                                unit_price = :unitPrice, discount_percent = :discountPercent,
+                                                tax_rate = :taxRate, amount = :amount,
+                                                discount_amount = :discountAmount, tax_amount = :taxAmount
+                        WHERE id = :id
+                        """)
+                .param("id", line.id())
+                .param("quantity", line.quantity())
+                .param("baseQuantity", line.baseQuantity())
+                .param("unitPrice", line.unitPrice())
+                .param("discountPercent", line.discountPercent())
+                .param("taxRate", line.taxRate())
+                .param("amount", line.amount())
+                .param("discountAmount", line.discountAmount())
+                .param("taxAmount", line.taxAmount())
+                .update();
+    }
+
+    Map<UUID, List<InvoiceLineRow>> findInvoiceLines(UUID businessId, Collection<UUID> invoiceIds) {
+        if (invoiceIds.isEmpty()) {
+            return Map.of();
+        }
+        return jdbc.sql("""
+                        SELECT l.*, p.sku, p.name AS product_name, p.base_unit
+                        FROM invoice_line l
+                        JOIN product p ON p.business_id = l.business_id AND p.id = l.product_id
+                        WHERE l.business_id = :businessId AND l.invoice_id IN (:ids)
+                        ORDER BY l.invoice_id, l.line_no
+                        """)
+                .param("businessId", businessId)
+                .param("ids", invoiceIds)
+                .query(ReceivableRepository::mapInvoiceLine)
+                .list().stream()
+                .collect(Collectors.groupingBy(InvoiceLineRow::invoiceId, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    /** The issued invoice lines billing the given dispatch lines, by dispatch line id. */
+    Map<UUID, InvoiceLineRow> invoiceLinesOfDispatchLines(UUID businessId, Collection<UUID> dispatchLineIds) {
+        if (dispatchLineIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, InvoiceLineRow> found = new HashMap<>();
+        jdbc.sql("""
+                        SELECT l.*, p.sku, p.name AS product_name, p.base_unit
+                        FROM invoice_line l
+                        JOIN product p ON p.business_id = l.business_id AND p.id = l.product_id
+                        WHERE l.business_id = :businessId AND l.dispatch_line_id IN (:ids)
+                        """)
+                .param("businessId", businessId)
+                .param("ids", dispatchLineIds)
+                .query(ReceivableRepository::mapInvoiceLine)
+                .list()
+                .forEach(line -> found.put(line.dispatchLineId(), line));
+        return found;
+    }
+
+    /** The invoice DispatchPay issued for the dispatch, if any. */
+    Optional<UUID> issuedInvoiceOfDispatch(UUID businessId, UUID dispatchId) {
+        return jdbc.sql("""
+                        SELECT DISTINCT l.invoice_id FROM invoice_line l
+                        JOIN dispatch_line d ON d.id = l.dispatch_line_id
+                        WHERE l.business_id = :businessId AND d.dispatch_id = :dispatchId
+                        """)
+                .param("businessId", businessId)
+                .param("dispatchId", dispatchId)
+                .query(UUID.class)
+                .optional();
+    }
+
+    /** What each line of the dispatch still holds once reversals are taken off, by dispatch line id. */
+    Map<UUID, BigDecimal> unreversedQuantities(UUID businessId, UUID dispatchId) {
+        Map<UUID, BigDecimal> quantities = new HashMap<>();
+        jdbc.sql("""
+                        SELECT id, base_quantity - reversed_quantity AS quantity FROM dispatch_line
+                        WHERE business_id = :businessId AND dispatch_id = :dispatchId
+                        """)
+                .param("businessId", businessId)
+                .param("dispatchId", dispatchId)
+                .query((rs, rowNum) -> quantities.put(rs.getObject("id", UUID.class), rs.getBigDecimal("quantity")))
+                .list();
+        return quantities;
+    }
+
+    /** Sets the header of an issued invoice: priced (OPEN, with amounts) or pending (all amounts 0). */
+    void updateIssuedHeader(UUID invoiceId, boolean pricePending, long goods, long discount, long tax, long charges,
+            LocalDate dueDate, String note, Instant now) {
+        jdbc.sql("""
+                        UPDATE invoice SET status = :status, goods_amount = :goods, discount_amount = :discount,
+                                           tax_amount = :tax, charges_amount = :charges, total_amount = :total,
+                                           due_date = :dueDate, note = :note, updated_at = :now,
+                                           version = version + 1
+                        WHERE id = :id
+                        """)
+                .param("id", invoiceId)
+                .param("status", pricePending ? "PRICE_PENDING" : "OPEN")
+                .param("goods", pricePending ? 0 : goods)
+                .param("discount", pricePending ? 0 : discount)
+                .param("tax", pricePending ? 0 : tax)
+                .param("charges", pricePending ? 0 : charges)
+                .param("total", pricePending ? 0 : goods - discount + tax + charges)
+                .param("dueDate", dueDate)
+                .param("note", note)
+                .param("now", Timestamp.from(now))
+                .update();
+    }
+
+    String businessName(UUID businessId) {
+        return jdbc.sql("SELECT name FROM business WHERE id = :businessId")
+                .param("businessId", businessId)
+                .query(String.class)
+                .single();
+    }
+
+    /** The price of one base unit of each priced product, in paise, by product id. */
+    Map<UUID, Long> productPrices(UUID businessId, Collection<UUID> productIds) {
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Long> prices = new HashMap<>();
+        jdbc.sql("""
+                        SELECT id, price FROM product
+                        WHERE business_id = :businessId AND id IN (:ids) AND price IS NOT NULL
+                        """)
+                .param("businessId", businessId)
+                .param("ids", productIds)
+                .query((rs, rowNum) -> prices.put(rs.getObject("id", UUID.class), rs.getLong("price")))
+                .list();
+        return prices;
+    }
+
+    /** Returns of the invoice's dispatches inspected with a credit note REQUIRED and none built yet. */
+    List<ReturnAwaitingCredit> returnsAwaitingCredit(UUID businessId, UUID invoiceId) {
+        return jdbc.sql("""
+                        SELECT r.id, r.number, r.dispatch_id, d.number AS dispatch_number, r.customer_id,
+                               r.inspected_at
+                        FROM sales_return r
+                        JOIN dispatch d ON d.id = r.dispatch_id
+                        WHERE r.business_id = :businessId AND r.status = 'INSPECTED'
+                          AND r.credit_note_decision = 'REQUIRED'
+                          AND r.dispatch_id IN (SELECT dispatch_id FROM invoice_dispatch_link WHERE invoice_id = :invoiceId)
+                          AND NOT EXISTS (SELECT 1 FROM credit_note n WHERE n.return_id = r.id AND n.source = 'RETURN')
+                        ORDER BY r.inspected_at, r.id
+                        """)
+                .param("businessId", businessId)
+                .param("invoiceId", invoiceId)
+                .query((rs, rowNum) -> new ReturnAwaitingCredit(rs.getObject("id", UUID.class), rs.getString("number"),
+                        rs.getObject("dispatch_id", UUID.class), rs.getString("dispatch_number"),
+                        rs.getObject("customer_id", UUID.class), instant(rs, "inspected_at")))
+                .list();
+    }
+
+    List<ReturnedLineRow> returnedLines(UUID returnId) {
+        return jdbc.sql("""
+                        SELECT id, dispatch_line_id, quantity, unit, base_quantity FROM sales_return_line
+                        WHERE return_id = :returnId ORDER BY line_no
+                        """)
+                .param("returnId", returnId)
+                .query((rs, rowNum) -> new ReturnedLineRow(rs.getObject("id", UUID.class),
+                        rs.getObject("dispatch_line_id", UUID.class), rs.getBigDecimal("quantity"), rs.getString("unit"),
+                        rs.getBigDecimal("base_quantity")))
+                .list();
+    }
+
+    boolean returnHasCreditNote(UUID returnId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM credit_note WHERE return_id = :returnId AND source = 'RETURN')")
+                .param("returnId", returnId)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** Marks a just-inserted credit note as built from its return. */
+    void markReturnSource(UUID creditNoteId) {
+        jdbc.sql("UPDATE credit_note SET source = 'RETURN' WHERE id = :id")
+                .param("id", creditNoteId)
+                .update();
+    }
+
+    void insertCreditLine(UUID businessId, CreditLineRow line) {
+        jdbc.sql("""
+                        INSERT INTO credit_note_line (id, business_id, credit_note_id, line_no, invoice_line_id,
+                                                      return_line_id, quantity, unit, base_quantity, unit_price,
+                                                      price_factor, discount_percent, tax_rate, amount,
+                                                      discount_amount, tax_amount)
+                        VALUES (:id, :businessId, :creditNoteId, :lineNo, :invoiceLineId, :returnLineId, :quantity,
+                                :unit, :baseQuantity, :unitPrice, :priceFactor, :discountPercent, :taxRate, :amount,
+                                :discountAmount, :taxAmount)
+                        """)
+                .param("id", line.id())
+                .param("businessId", businessId)
+                .param("creditNoteId", line.creditNoteId())
+                .param("lineNo", line.lineNo())
+                .param("invoiceLineId", line.invoiceLineId())
+                .param("returnLineId", line.returnLineId())
+                .param("quantity", line.quantity())
+                .param("unit", line.unit())
+                .param("baseQuantity", line.baseQuantity())
+                .param("unitPrice", line.unitPrice())
+                .param("priceFactor", line.priceFactor())
+                .param("discountPercent", line.discountPercent())
+                .param("taxRate", line.taxRate())
+                .param("amount", line.amount())
+                .param("discountAmount", line.discountAmount())
+                .param("taxAmount", line.taxAmount())
+                .update();
+    }
+
+    Map<UUID, List<CreditLineRow>> findCreditLines(UUID businessId, Collection<UUID> creditNoteIds) {
+        if (creditNoteIds.isEmpty()) {
+            return Map.of();
+        }
+        return jdbc.sql("""
+                        SELECT c.*, il.product_id, il.unit AS price_unit, p.sku, p.name AS product_name
+                        FROM credit_note_line c
+                        JOIN invoice_line il ON il.id = c.invoice_line_id
+                        JOIN product p ON p.business_id = il.business_id AND p.id = il.product_id
+                        WHERE c.business_id = :businessId AND c.credit_note_id IN (:ids)
+                        ORDER BY c.credit_note_id, c.line_no
+                        """)
+                .param("businessId", businessId)
+                .param("ids", creditNoteIds)
+                .query((rs, rowNum) -> new CreditLineRow(rs.getObject("id", UUID.class),
+                        rs.getObject("credit_note_id", UUID.class), rs.getInt("line_no"),
+                        rs.getObject("invoice_line_id", UUID.class), rs.getObject("return_line_id", UUID.class),
+                        rs.getObject("product_id", UUID.class), rs.getString("sku"), rs.getString("product_name"),
+                        rs.getBigDecimal("quantity"), rs.getString("unit"), rs.getBigDecimal("base_quantity"),
+                        rs.getLong("unit_price"), rs.getString("price_unit"), rs.getBigDecimal("price_factor"),
+                        rs.getBigDecimal("discount_percent"), rs.getBigDecimal("tax_rate"), rs.getLong("amount"),
+                        rs.getLong("discount_amount"), rs.getLong("tax_amount")))
+                .list().stream()
+                .collect(Collectors.groupingBy(CreditLineRow::creditNoteId, LinkedHashMap::new, Collectors.toList()));
+    }
+
+    void updateCreditLinePrice(UUID lineId, long unitPrice, long amount, long discount, long tax) {
+        jdbc.sql("""
+                        UPDATE credit_note_line SET unit_price = :unitPrice, amount = :amount,
+                                                    discount_amount = :discount, tax_amount = :tax
+                        WHERE id = :id
+                        """)
+                .param("id", lineId)
+                .param("unitPrice", unitPrice)
+                .param("amount", amount)
+                .param("discount", discount)
+                .param("tax", tax)
+                .update();
+    }
+
+    /** Sets a pending credit note's amount and what it is against ({@code null}: on account). */
+    void updateCreditNoteAmount(UUID creditNoteId, long amount, UUID invoiceId) {
+        jdbc.sql("UPDATE credit_note SET amount = :amount, invoice_id = :invoiceId, version = version + 1 WHERE id = :id")
+                .param("id", creditNoteId)
+                .param("amount", amount)
+                .param("invoiceId", invoiceId)
+                .update();
+    }
+
     // --- statements -------------------------------------------------------------------------------
 
     /**
@@ -660,7 +1079,7 @@ class ReceivableRepository {
                         SELECT kind AS type, id, number, invoice_date AS date, total_amount AS debit, 0 AS credit,
                                created_at
                         FROM invoice WHERE business_id = :businessId AND customer_id = :customerId
-                                       AND invoice_date <= :to
+                                       AND status = 'OPEN' AND invoice_date <= :to
                         UNION ALL
                         SELECT 'CREDIT_NOTE', id, number, note_date, 0, amount, created_at
                         FROM credit_note WHERE business_id = :businessId AND customer_id = :customerId
@@ -702,8 +1121,10 @@ class ReceivableRepository {
                 rs.getObject("due_date", LocalDate.class),
                 rs.getLong("goods_amount"),
                 rs.getLong("discount_amount"),
+                rs.getLong("tax_amount"),
                 rs.getLong("charges_amount"),
                 rs.getLong("total_amount"),
+                "PRICE_PENDING".equals(rs.getString("status")),
                 rs.getLong("credited"),
                 rs.getLong("adjusted"),
                 rs.getLong("allocated"),
@@ -715,6 +1136,30 @@ class ReceivableRepository {
                 instant(rs, "created_at"),
                 instant(rs, "updated_at"),
                 rs.getLong("version"));
+    }
+
+    private static InvoiceLineRow mapInvoiceLine(ResultSet rs, int rowNum) throws SQLException {
+        long price = rs.getLong("unit_price");
+        boolean priced = !rs.wasNull();
+        return new InvoiceLineRow(
+                rs.getObject("id", UUID.class),
+                rs.getObject("invoice_id", UUID.class),
+                rs.getInt("line_no"),
+                rs.getObject("product_id", UUID.class),
+                rs.getString("sku"),
+                rs.getString("product_name"),
+                rs.getString("base_unit"),
+                rs.getObject("dispatch_line_id", UUID.class),
+                rs.getBigDecimal("quantity"),
+                rs.getString("unit"),
+                rs.getBigDecimal("unit_factor"),
+                rs.getBigDecimal("base_quantity"),
+                priced ? price : null,
+                rs.getBigDecimal("discount_percent"),
+                rs.getBigDecimal("tax_rate"),
+                priced ? rs.getLong("amount") : null,
+                priced ? rs.getLong("discount_amount") : null,
+                priced ? rs.getLong("tax_amount") : null);
     }
 
     private static LinkRow mapLink(ResultSet rs, int rowNum) throws SQLException {
@@ -732,6 +1177,7 @@ class ReceivableRepository {
                 rs.getObject("invoice_id", UUID.class),
                 rs.getString("invoice_number"),
                 rs.getObject("return_id", UUID.class),
+                rs.getString("source"),
                 rs.getString("type"),
                 rs.getLong("amount"),
                 rs.getObject("date", LocalDate.class),
