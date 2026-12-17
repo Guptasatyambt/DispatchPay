@@ -80,7 +80,8 @@ public class DispatchController {
             @Size(max = DispatchService.DRIVER_NAME_MAX) String driverName,
             @Size(max = DispatchService.DRIVER_PHONE_MAX) String driverPhone,
             @Size(max = DispatchService.TRANSPORT_REFERENCE_MAX) String transportReference,
-            @Size(max = DispatchService.MAX_LINES) List<@NotNull @Valid LineRequest> lines) {
+            @Size(max = DispatchService.MAX_LINES) List<@NotNull @Valid LineRequest> lines,
+            UUID id) {
     }
 
     @Schema(name = "DispatchConfirmRequest")
@@ -105,7 +106,7 @@ public class DispatchController {
     }
 
     /** Idempotency payloads: the business (and dispatch) are part of the content. */
-    record CreatePayload(UUID businessId, NewDispatch dispatch) {
+    record CreatePayload(UUID businessId, UUID id, NewDispatch dispatch) {
     }
 
     record UpdatePayload(UUID businessId, UUID dispatchId, DispatchChanges changes, long version) {
@@ -180,15 +181,21 @@ public class DispatchController {
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody CreateDispatchRequest body,
             BusinessAccess access) {
-        NewDispatch dispatch = new NewDispatch(body.orderId(), body.customerId(), body.godownId(),
+        NewDispatch dispatch = toNewDispatch(body);
+        IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "dispatches.create",
+                idempotencyKey, new CreatePayload(access.businessId(), body.id(), dispatch));
+        return idempotentExecutor
+                .execute(request, DispatchView.class, () -> dispatchService.create(access, dispatch, body.id()))
+                .toResponse(HttpStatus.CREATED);
+    }
+
+    /** The command of a create request; offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    static NewDispatch toNewDispatch(CreateDispatchRequest body) {
+        return new NewDispatch(body.orderId(), body.customerId(), body.godownId(),
                 new DetailsInput(body.note(), date("dispatchDate", body.dispatchDate()), body.vehicleNumber(),
                         body.driverName(), body.driverPhone(), body.transportReference()),
                 lines(body.lines()));
-        IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "dispatches.create",
-                idempotencyKey, new CreatePayload(access.businessId(), dispatch));
-        return idempotentExecutor
-                .execute(request, DispatchView.class, () -> dispatchService.create(access, dispatch))
-                .toResponse(HttpStatus.CREATED);
     }
 
     /**

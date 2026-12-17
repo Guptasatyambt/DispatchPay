@@ -81,9 +81,15 @@ public class VoiceCommandController {
      */
     @PostMapping("/v1/voice-commands")
     ResponseEntity<VoiceCommandView> submit(@Valid @RequestBody SubmitRequest body, BusinessAccess access) {
-        VoiceCommandView view = service.submit(access, new NewVoiceCommand(body.clientOperationId(),
-                body.transcript(), body.locale(), capturedAt(body.capturedAt()), body.asrVersion()));
+        VoiceCommandView view = service.submit(access, toNewVoiceCommand(body));
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(view);
+    }
+
+    /** The command of a submit request; offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    static NewVoiceCommand toNewVoiceCommand(SubmitRequest body) {
+        return new NewVoiceCommand(body.clientOperationId(), body.transcript(), body.locale(),
+                capturedAt(body.capturedAt()), body.asrVersion());
     }
 
     /** Returns the command with its current proposal, or the live answer of a query. */

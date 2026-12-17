@@ -63,6 +63,15 @@ public class GodownService {
         return godowns.find(businessId, id).map(GodownRow::name);
     }
 
+    /** The godown, if it is of the business and within the caller's scope. */
+    @Transactional(readOnly = true)
+    public Optional<GodownView> find(BusinessAccess access, UUID id) {
+        if (!access.godownScope().includes(id)) {
+            return Optional.empty();
+        }
+        return godowns.find(access.businessId(), id).map(GodownService::view);
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<GodownView> list(BusinessAccess access, PageQuery page) {
         boolean all = access.godownScope().all();

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -263,7 +264,26 @@ public class OrderService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderView create(BusinessAccess access, NewOrder order) {
+        return create(access, order, null);
+    }
+
+    /**
+     * Creates a draft order with the id the client chose ({@code null}: a new one), as an offline
+     * device does so it can refer to the draft before it syncs. An id already used for an order of
+     * this business returns that order unchanged; one used elsewhere conflicts.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderView create(BusinessAccess access, NewOrder order, UUID requestedId) {
         access.require(Permission.ORDER_CREATE);
+        if (requestedId != null) {
+            Optional<UUID> owner = orders.businessOf(requestedId);
+            if (owner.isPresent()) {
+                if (!owner.get().equals(access.businessId())) {
+                    throw new ApiException(ErrorCode.CONFLICT, "id is already used; choose another");
+                }
+                return get(access, requestedId);
+            }
+        }
         requireGodown(access, order.godownId());
         requireCustomer(access.businessId(), order.customerId());
         if (order.requestedDate() == null) {
@@ -273,7 +293,7 @@ public class OrderService {
         List<NewLine> lines = lines(access.businessId(), order.lines());
         List<ChargeRow> charges = charges(order.charges());
 
-        UUID id = UUID.randomUUID();
+        UUID id = requestedId != null ? requestedId : UUID.randomUUID();
         Instant now = now();
         orders.insert(id, access.businessId(), order.customerId(), order.godownId(), order.requestedDate(),
                 order.promisedDate(), note, access.membershipId(), now);

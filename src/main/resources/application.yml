@@ -117,6 +117,10 @@ dispatchpay:
   idempotency:
     retention: 24h
     cleanup-interval: 1h
+  # Offline sync (M12): changes are kept this long; an older device cursor must resync from a snapshot.
+  sync:
+    change-retention: 30d
+    cleanup-interval: 1h
   outbox:
     poll-interval: 1s
     batch-size: 50

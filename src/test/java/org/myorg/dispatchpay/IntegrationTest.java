@@ -55,7 +55,7 @@ public abstract class IntegrationTest {
                          bank_account,
                          matching_decision, receivable_allocation, payment_reversal, payment,
                          payment_proof, payment_claim_invoice, payment_claim, payment_number,
-                         notification, credit_note_line, receivable_adjustment, credit_note, receivable_number,
+                         sync_change, sync_counter, notification, credit_note_line, receivable_adjustment, credit_note, receivable_number,
          invoice_line, invoice_dispatch_link,
                          invoice_charge, invoice, sales_return_line, sales_return, sales_return_number,
                          dispatch_reversal_line, dispatch_reversal, dispatch_number, dispatch_line, dispatch,

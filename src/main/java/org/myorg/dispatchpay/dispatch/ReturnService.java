@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -189,7 +190,25 @@ public class ReturnService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public ReturnView record(BusinessAccess access, NewReturn command) {
+        return record(access, command, null);
+    }
+
+    /**
+     * Records a return with the id the client chose ({@code null}: a new one). An id already used for
+     * a return of this business returns that return unchanged; one used elsewhere conflicts.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ReturnView record(BusinessAccess access, NewReturn command, UUID requestedId) {
         access.require(Permission.RETURN_RECORD);
+        if (requestedId != null) {
+            Optional<UUID> owner = returns.businessOf(requestedId);
+            if (owner.isPresent()) {
+                if (!owner.get().equals(access.businessId())) {
+                    throw new ApiException(ErrorCode.CONFLICT, "id is already used; choose another");
+                }
+                return get(access, requestedId);
+            }
+        }
         if (command.dispatchId() == null) {
             throw DispatchService.invalid("dispatchId is required");
         }
@@ -215,7 +234,7 @@ public class ReturnService {
                 .map(line -> line == null ? null : new QuantityInput(line.dispatchLineId(), line.quantity()))
                 .toList(), "return");
 
-        UUID id = UUID.randomUUID();
+        UUID id = requestedId != null ? requestedId : UUID.randomUUID();
         Instant now = now();
         String number = "RET-%06d".formatted(returns.nextNumber(businessId));
         returns.insert(id, businessId, number, dispatch.id(), dispatch.customerId(), dispatch.godownId(), note,

@@ -84,7 +84,12 @@ public class OrderController {
             String promisedDate,
             @Size(max = OrderService.NOTE_MAX) String note,
             @NotEmpty @Size(max = OrderService.MAX_LINES) List<@NotNull @Valid LineRequest> lines,
-            @Size(max = OrderService.MAX_CHARGES) List<@NotNull ChargeRequest> charges) {
+            @Size(max = OrderService.MAX_CHARGES) List<@NotNull ChargeRequest> charges,
+            UUID id) {
+    }
+
+    /** A parsed PATCH body: the changes and the version they apply to. */
+    public record OrderUpdate(OrderChanges changes, long version) {
     }
 
     @Schema(name = "OrderConfirmRequest")
@@ -110,7 +115,7 @@ public class OrderController {
     }
 
     /** Idempotency payloads: the business (and order) are part of the content. */
-    record CreatePayload(UUID businessId, NewOrder order) {
+    record CreatePayload(UUID businessId, UUID id, NewOrder order) {
     }
 
     record UpdatePayload(UUID businessId, UUID orderId, OrderChanges changes, long version) {
@@ -182,16 +187,25 @@ public class OrderController {
             @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
             @Valid @RequestBody CreateOrderRequest body,
             BusinessAccess access) {
+        NewOrder order = toNewOrder(body);
+        IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "orders.create",
+                idempotencyKey, new CreatePayload(access.businessId(), body.id(), order));
+        return idempotentExecutor
+                .execute(request, OrderView.class, () -> orderService.create(access, order, body.id()))
+                .toResponse(HttpStatus.CREATED);
+    }
+
+    /** The command of a create request; offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    static NewOrder toNewOrder(CreateOrderRequest body) {
         if (body.requestedDate() == null || body.requestedDate().isBlank()) {
             throw invalid("requestedDate is required");
         }
-        NewOrder order = new NewOrder(body.customerId(), body.godownId(), date("requestedDate", body.requestedDate()),
+        if (body.lines() == null || body.lines().isEmpty()) {
+            throw invalid("lines must have 1 to " + OrderService.MAX_LINES + " items");
+        }
+        return new NewOrder(body.customerId(), body.godownId(), date("requestedDate", body.requestedDate()),
                 date("promisedDate", body.promisedDate()), body.note(), lines(body.lines()), charges(body.charges()));
-        IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "orders.create",
-                idempotencyKey, new CreatePayload(access.businessId(), order));
-        return idempotentExecutor
-                .execute(request, OrderView.class, () -> orderService.create(access, order))
-                .toResponse(HttpStatus.CREATED);
     }
 
     /**
@@ -206,17 +220,9 @@ public class OrderController {
             @RequestBody JsonNode body,
             BusinessAccess access) {
         UUID orderId = parse(id);
-        PatchRequest patch = PatchRequest.of(body, PATCH_FIELDS);
-        long version = patch.requiredWholeNumber("version", 0, Long.MAX_VALUE);
-        Change<String> promised = patch.optionalText("promisedDate", 10);
-        OrderChanges changes = new OrderChanges(
-                requiredUuid(body, "customerId"),
-                requiredUuid(body, "godownId"),
-                body.has("requestedDate") ? date("requestedDate", patch.text("requestedDate", 10)) : null,
-                promised == null ? null : new Change<>(date("promisedDate", promised.value())),
-                patch.optionalText("note", OrderService.NOTE_MAX),
-                body.has("lines") ? lines(List.of(list(body, "lines", LineRequest[].class))) : null,
-                body.has("charges") ? charges(List.of(list(body, "charges", ChargeRequest[].class))) : null);
+        OrderUpdate update = toOrderUpdate(body);
+        OrderChanges changes = update.changes();
+        long version = update.version();
         IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "orders.update",
                 idempotencyKey, new UpdatePayload(access.businessId(), orderId, changes, version));
         return idempotentExecutor
@@ -290,6 +296,23 @@ public class OrderController {
     }
 
     // --- parsing ----------------------------------------------------------------------------------
+
+    /** The changes of a PATCH body (with its {@code version}); offline sync parses its commands the same way (through a {@code *Requests} class: a public
+     * non-endpoint method on a controller makes springdoc drop the summaries of all its endpoints). */
+    OrderUpdate toOrderUpdate(JsonNode body) {
+        PatchRequest patch = PatchRequest.of(body, PATCH_FIELDS);
+        long version = patch.requiredWholeNumber("version", 0, Long.MAX_VALUE);
+        Change<String> promised = patch.optionalText("promisedDate", 10);
+        return new OrderUpdate(new OrderChanges(
+                requiredUuid(body, "customerId"),
+                requiredUuid(body, "godownId"),
+                body.has("requestedDate") ? date("requestedDate", patch.text("requestedDate", 10)) : null,
+                promised == null ? null : new Change<>(date("promisedDate", promised.value())),
+                patch.optionalText("note", OrderService.NOTE_MAX),
+                body.has("lines") ? lines(List.of(list(body, "lines", LineRequest[].class))) : null,
+                body.has("charges") ? charges(List.of(list(body, "charges", ChargeRequest[].class))) : null),
+                version);
+    }
 
     private static List<LineInput> lines(List<LineRequest> lines) {
         return lines.stream()

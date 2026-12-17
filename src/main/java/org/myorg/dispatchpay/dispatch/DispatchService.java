@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -273,7 +274,26 @@ public class DispatchService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public DispatchView create(BusinessAccess access, NewDispatch command) {
+        return create(access, command, null);
+    }
+
+    /**
+     * Creates a draft dispatch with the id the client chose ({@code null}: a new one). An id already
+     * used for a dispatch of this business returns that dispatch unchanged; one used elsewhere conflicts.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public DispatchView create(BusinessAccess access, NewDispatch command, UUID requestedId) {
         access.require(Permission.DISPATCH_CREATE);
+        if (requestedId != null) {
+            Optional<UUID> owner = dispatches.businessOf(requestedId);
+            if (owner.isPresent()) {
+                if (!owner.get().equals(access.businessId())) {
+                    throw new ApiException(ErrorCode.CONFLICT, "id is already used; choose another");
+                }
+                return get(access, requestedId);
+            }
+        }
+        UUID newId = requestedId != null ? requestedId : UUID.randomUUID();
         DispatchDetails details = details(command.details());
         UUID businessId = access.businessId();
         UUID id;
@@ -285,14 +305,14 @@ public class DispatchService {
             if (command.godownId() != null && !command.godownId().equals(take.godownId())) {
                 throw invalid("godownId must be the order's godown; omit it for an order's dispatch");
             }
-            id = drafts.create(businessId, access.membershipId(), take.customerId(), take.godownId(),
+            id = drafts.create(newId, businessId, access.membershipId(), take.customerId(), take.godownId(),
                     command.orderId(), details, take.lines(), now());
         } else {
             requireGodown(access, command.godownId());
             requireCustomer(businessId, command.customerId());
             List<DraftLine> lines = directLines(businessId, command.lines());
-            id = drafts.create(businessId, access.membershipId(), command.customerId(), command.godownId(), null,
-                    details, lines, now());
+            id = drafts.create(newId, businessId, access.membershipId(), command.customerId(), command.godownId(),
+                    null, details, lines, now());
         }
         return describe(access, id);
     }
