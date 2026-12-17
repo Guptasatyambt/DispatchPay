@@ -86,7 +86,7 @@ dispatchpay:
     jwt:
       issuer: dispatchpay
       secret: ${JWT_SECRET}
-      access-token-ttl: 1d
+      access-token-ttl: 30m
     session:
       refresh-token-ttl: 30d
       max-lifetime: 90d

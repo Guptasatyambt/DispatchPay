@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -161,16 +163,19 @@ public class ReturnService {
     private final AuditWriter audit;
     private final AuditHistoryService auditHistory;
     private final OutboxWriter outbox;
+    private final DispatchBilling billing;
     private final Clock clock;
 
     public ReturnService(ReturnRepository returns, DispatchRepository dispatches, StockService stock,
-            AuditWriter audit, AuditHistoryService auditHistory, OutboxWriter outbox, Clock clock) {
+            AuditWriter audit, AuditHistoryService auditHistory, OutboxWriter outbox, DispatchBilling billing,
+            Clock clock) {
         this.returns = returns;
         this.dispatches = dispatches;
         this.stock = stock;
         this.audit = audit;
         this.auditHistory = auditHistory;
         this.outbox = outbox;
+        this.billing = billing;
         this.clock = clock;
     }
 
@@ -257,7 +262,8 @@ public class ReturnService {
      * Inspects a received return last read at {@code expectedVersion}: for every line, how much goes
      * back into stock and why the rest is written off (a note is needed for
      * {@link WriteOffReason#OTHER}). Restocked quantities post RETURN movements into the dispatch's
-     * godown; nothing else moves. Emits {@code return.inspected}. Runs inside the idempotent
+     * godown; nothing else moves. Emits {@code return.inspected}; a credit note REQUIRED builds one
+     * from the dispatch's invoice ({@link DispatchBilling}). Runs inside the idempotent
      * command's transaction.
      */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -370,6 +376,16 @@ public class ReturnService {
         event.put("lines", auditLines);
         outbox.append(RESOURCE, id.toString(), "return.inspected", event, businessId,
                 DispatchService.attribution(access));
+        if (decision == CreditNoteDecision.REQUIRED) {
+            billing.returnNeedsCredit(access, new DispatchBilling.InspectedReturn(id, row.number(), dispatch.id(),
+                    dispatch.number(), row.customerId(),
+                    LocalDate.ofInstant(now, ZoneId.of(dispatches.settings(businessId).timezone())),
+                    lines.stream()
+                            .map(line -> new DispatchBilling.ReturnedLine(line.id(), line.dispatchLineId(),
+                                    ProductRules.plain(line.quantity()), line.unit(),
+                                    ProductRules.plain(line.baseQuantity())))
+                            .toList()));
+        }
         return describe(access, id);
     }
 

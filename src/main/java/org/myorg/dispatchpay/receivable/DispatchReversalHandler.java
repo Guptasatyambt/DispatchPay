@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.myorg.dispatchpay.audit.AuditChange;
@@ -18,20 +19,25 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * When a dispatch is reversed, flags every invoice that bills it for review. Amounts are never
- * changed automatically: someone decides explicitly, for example with a credit note, and then clears
- * the flag. Runs in the outbox delivery transaction, once per event.
+ * When a dispatch is reversed, flags every invoice that bills it for review. Amounts of a priced
+ * invoice are never changed automatically: someone decides explicitly, for example with a credit
+ * note, and then clears the flag. The dispatch's own invoice while still PRICE_PENDING owes nothing
+ * yet, so its lines are just reduced to what is left. Runs in the outbox delivery transaction, once
+ * per event.
  */
 @Component
 class DispatchReversalHandler implements OutboxEventHandler {
 
     private final ReceivableRepository repository;
+    private final IssuedInvoices issued;
     private final AuditWriter audit;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
-    DispatchReversalHandler(ReceivableRepository repository, AuditWriter audit, JsonMapper jsonMapper, Clock clock) {
+    DispatchReversalHandler(ReceivableRepository repository, IssuedInvoices issued, AuditWriter audit,
+            JsonMapper jsonMapper, Clock clock) {
         this.repository = repository;
+        this.issued = issued;
         this.audit = audit;
         this.jsonMapper = jsonMapper;
         this.clock = clock;
@@ -58,7 +64,11 @@ class DispatchReversalHandler implements OutboxEventHandler {
                 + (payload.get("fullyReversed").asBoolean() ? "reversed in full" : "partly reversed")
                 + " (" + payload.get("reason").asString() + ")";
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Optional<UUID> adjusted = issued.reduceForReversal(businessId, initiator, dispatchId, note);
         for (UUID invoiceId : repository.invoicesOfDispatch(businessId, dispatchId)) {
+            if (adjusted.isPresent() && adjusted.get().equals(invoiceId)) {
+                continue;
+            }
             repository.markNeedsReview(invoiceId, note, now);
             Map<String, AuditChange> changes = new LinkedHashMap<>();
             changes.put("reviewStatus", new AuditChange(null, ReviewStatus.NEEDS_REVIEW.name()));

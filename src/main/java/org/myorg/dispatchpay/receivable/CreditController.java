@@ -1,9 +1,11 @@
 package org.myorg.dispatchpay.receivable;
 
+import java.util.List;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.platform.error.ApiException;
@@ -12,12 +14,14 @@ import org.myorg.dispatchpay.platform.idempotency.IdempotentCommandExecutor;
 import org.myorg.dispatchpay.platform.idempotency.IdempotentRequest;
 import org.myorg.dispatchpay.platform.pagination.CursorPage;
 import org.myorg.dispatchpay.receivable.CreditService.CreditKind;
+import org.myorg.dispatchpay.receivable.CreditService.CreditLinePrice;
 import org.myorg.dispatchpay.receivable.CreditService.CreditView;
 import org.myorg.dispatchpay.receivable.CreditService.NewAdjustment;
 import org.myorg.dispatchpay.receivable.CreditService.NewCreditNote;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -54,7 +58,19 @@ public class CreditController {
     public record DecisionRequest(@Size(max = CreditService.NOTE_MAX) String note) {
     }
 
+    /** @param unitPrice paise per the line's price unit */
+    @Schema(name = "CreditNoteLinePriceRequest")
+    public record LinePriceRequest(@NotNull UUID creditNoteLineId, @NotNull Long unitPrice) {
+    }
+
+    @Schema(name = "CreditNoteRepriceRequest")
+    public record RepriceRequest(@NotNull Long version, @Size(max = 100) List<@NotNull LinePriceRequest> lines) {
+    }
+
     record CreditNotePayload(UUID businessId, NewCreditNote command) {
+    }
+
+    record RepricePayload(UUID businessId, UUID creditNoteId, Long version, List<CreditLinePrice> lines) {
     }
 
     record AdjustmentPayload(UUID businessId, NewAdjustment command) {
@@ -120,6 +136,27 @@ public class CreditController {
             @PathVariable String id, @Valid @RequestBody(required = false) DecisionRequest body,
             BusinessAccess access) {
         return decide(access, idempotencyKey, CreditKind.CREDIT_NOTE, id, body, true);
+    }
+
+    /**
+     * Changes line prices of a pending credit note built from a return (by default each returned item
+     * is priced at its invoice line's price); the amount follows. Requires {@code RECEIVABLE_ADJUST}.
+     */
+    @PatchMapping("/v1/credit-notes/{id}")
+    ResponseEntity<CreditView> repriceCreditNote(
+            @RequestHeader(name = IdempotentCommandExecutor.HEADER, required = false) String idempotencyKey,
+            @PathVariable String id, @Valid @RequestBody RepriceRequest body,
+            BusinessAccess access) {
+        UUID creditId = parse(CreditKind.CREDIT_NOTE, id);
+        List<CreditLinePrice> prices = body.lines() == null ? null : body.lines().stream()
+                .map(line -> new CreditLinePrice(line.creditNoteLineId(), line.unitPrice()))
+                .toList();
+        IdempotentRequest request = new IdempotentRequest("user:" + access.userId(), "credit-note.reprice",
+                idempotencyKey, new RepricePayload(access.businessId(), creditId, body.version(), prices));
+        return idempotentExecutor
+                .execute(request, CreditView.class,
+                        () -> creditService.reprice(access, creditId, body.version(), prices))
+                .toResponse(HttpStatus.OK);
     }
 
     /** Rejects a pending credit note; it then never counts. */

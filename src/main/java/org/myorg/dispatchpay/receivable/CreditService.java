@@ -1,10 +1,13 @@
 package org.myorg.dispatchpay.receivable;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,11 +17,15 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import org.myorg.dispatchpay.audit.AuditChange;
 import org.myorg.dispatchpay.audit.AuditEvent;
 import org.myorg.dispatchpay.audit.AuditWriter;
+import org.myorg.dispatchpay.catalog.ProductRules;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
 import org.myorg.dispatchpay.iam.access.Permission;
+import org.myorg.dispatchpay.order.OrderMoney;
+import org.myorg.dispatchpay.order.OrderMoney.LineAmounts;
 import org.myorg.dispatchpay.platform.error.ApiException;
 import org.myorg.dispatchpay.platform.error.ErrorCode;
 import org.myorg.dispatchpay.platform.pagination.CursorPage;
+import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditLineRow;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditRow;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.CreditTable;
 import org.myorg.dispatchpay.receivable.ReceivableRepository.CustomerRef;
@@ -76,9 +83,25 @@ public class CreditService {
     }
 
     /**
+     * A returned line a {@code RETURN} credit note pays back: {@code quantity} in {@code unit} as
+     * returned; {@code unitPrice} paise per {@code priceUnit} (the invoice line's unit).
+     */
+    public record CreditLineView(int line, UUID id, UUID invoiceLineId, UUID returnLineId, UUID productId, String sku,
+            String productName, BigDecimal quantity, String unit, BigDecimal baseQuantity, long unitPrice,
+            String priceUnit, BigDecimal discountPercent, BigDecimal taxRate, long amount, long discountAmount,
+            long taxAmount, long totalAmount) {
+    }
+
+    /** A new price for a line of a pending {@code RETURN} credit note, in paise per its price unit. */
+    public record CreditLinePrice(UUID creditNoteLineId, Long unitPrice) {
+    }
+
+    /**
      * A credit note ({@code type} is its reason) or an adjustment ({@code type} is its type).
      *
      * @param invoiceId {@code null} for a credit note on account
+     * @param source    {@code MANUAL}, or {@code RETURN} for a credit note built from an inspected return
+     * @param lines     the returned goods of a {@code RETURN} credit note; empty otherwise
      */
     public record CreditView(
             UUID id,
@@ -93,6 +116,8 @@ public class CreditService {
             LocalDate date,
             String note,
             ApprovalStatus status,
+            String source,
+            List<CreditLineView> lines,
             UUID createdByMembershipId,
             Instant createdAt,
             UUID decidedByMembershipId,
@@ -163,7 +188,7 @@ public class CreditService {
         }
         audit.append(AuditEvent.manual(businessId, access.membershipId(), "credit-note.create",
                 CreditKind.CREDIT_NOTE.resource, id, changes));
-        return view(CreditKind.CREDIT_NOTE, repository.findCredit(CreditTable.CREDIT_NOTE, businessId, id)
+        return view(businessId, CreditKind.CREDIT_NOTE, repository.findCredit(CreditTable.CREDIT_NOTE, businessId, id)
                 .orElseThrow());
     }
 
@@ -202,7 +227,7 @@ public class CreditService {
         }
         audit.append(AuditEvent.manual(businessId, access.membershipId(), "receivable-adjustment.create",
                 CreditKind.ADJUSTMENT.resource, id, changes));
-        return view(CreditKind.ADJUSTMENT, repository.findCredit(CreditTable.ADJUSTMENT, businessId, id)
+        return view(businessId, CreditKind.ADJUSTMENT, repository.findCredit(CreditTable.ADJUSTMENT, businessId, id)
                 .orElseThrow());
     }
 
@@ -251,7 +276,93 @@ public class CreditService {
         audit.append(AuditEvent.manual(businessId, access.membershipId(),
                 kind.action + (decision == ApprovalStatus.APPROVED ? ".approve" : ".reject"), kind.resource, id,
                 changes));
-        return view(kind, repository.findCredit(kind.table, businessId, id).orElseThrow());
+        return view(businessId, kind, repository.findCredit(kind.table, businessId, id).orElseThrow());
+    }
+
+    // --- return credit notes ----------------------------------------------------------------------
+
+    /**
+     * Changes line prices of a pending credit note built from a return (its amount follows) before it
+     * is decided. Against an invoice it must still fit what the invoice owes. Runs inside the
+     * idempotent command's transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CreditView reprice(BusinessAccess access, UUID id, Long version, List<CreditLinePrice> prices) {
+        access.require(Permission.RECEIVABLE_ADJUST);
+        if (version == null) {
+            throw invalid("version is required");
+        }
+        if (prices == null || prices.isEmpty()) {
+            throw invalid("lines must have at least one item");
+        }
+        UUID businessId = access.businessId();
+        CreditRow credit = repository.lockCredit(CreditTable.CREDIT_NOTE, businessId, id)
+                .orElseThrow(() -> notFound(CreditKind.CREDIT_NOTE));
+        if (!"RETURN".equals(credit.source())) {
+            throw new ApiException(ErrorCode.CONFLICT, credit.number() + " has no lines; it was entered as an amount");
+        }
+        if (credit.status() != ApprovalStatus.PENDING_APPROVAL) {
+            throw new ApiException(ErrorCode.INVALID_APPROVAL_STATE, credit.number() + " is already " + credit.status());
+        }
+        if (credit.version() != version) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT,
+                    "This credit note was changed by another request; reload and retry");
+        }
+        Map<UUID, CreditLineRow> lines = new LinkedHashMap<>();
+        repository.findCreditLines(businessId, List.of(id)).getOrDefault(id, List.of())
+                .forEach(line -> lines.put(line.id(), line));
+        Map<UUID, Integer> firstLine = new HashMap<>();
+        List<Map<String, Object>> changed = new ArrayList<>();
+        for (int i = 0; i < prices.size(); i++) {
+            CreditLinePrice price = prices.get(i);
+            String field = "lines[" + i + "]";
+            if (price == null || price.creditNoteLineId() == null || price.unitPrice() == null) {
+                throw invalid(field + ": creditNoteLineId and unitPrice are required");
+            }
+            Integer first = firstLine.putIfAbsent(price.creditNoteLineId(), i);
+            if (first != null) {
+                throw invalid(field + ": the same line as lines[" + first + "]; list each line once");
+            }
+            CreditLineRow line = lines.get(price.creditNoteLineId());
+            if (line == null) {
+                throw invalid(field + ": credit note line not found");
+            }
+            if (price.unitPrice() < 0 || price.unitPrice() > ProductRules.PRICE_MAX) {
+                throw invalid(field + ": unitPrice must be between 0 and " + ProductRules.PRICE_MAX + " paise");
+            }
+            LineAmounts amounts;
+            try {
+                amounts = OrderMoney.line(price.unitPrice(), line.baseQuantity(), line.priceFactor(),
+                        line.discountPercent(), line.taxRate());
+            } catch (ArithmeticException e) {
+                throw invalid(field + ": amount is too large");
+            }
+            repository.updateCreditLinePrice(line.id(), price.unitPrice(), amounts.amount(), amounts.discount(),
+                    amounts.tax());
+            lines.put(line.id(), new CreditLineRow(line.id(), line.creditNoteId(), line.lineNo(), line.invoiceLineId(),
+                    line.returnLineId(), line.productId(), line.sku(), line.productName(), line.quantity(), line.unit(),
+                    line.baseQuantity(), price.unitPrice(), line.priceUnit(), line.priceFactor(),
+                    line.discountPercent(), line.taxRate(), amounts.amount(), amounts.discount(), amounts.tax()));
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("creditNoteLineId", line.id());
+            entry.put("unitPrice", new AuditChange(line.unitPrice(), price.unitPrice()));
+            changed.add(entry);
+        }
+        long amount = lines.values().stream().mapToLong(CreditLineRow::total).sum();
+        if (amount <= 0) {
+            throw invalid("The credit note amount must be greater than 0");
+        }
+        if (credit.invoiceId() != null) {
+            requireWithinOutstanding(receivables.lockedInvoice(businessId, credit.invoiceId()), amount);
+        }
+        repository.updateCreditNoteAmount(id, amount, credit.invoiceId());
+        Map<String, AuditChange> changes = new LinkedHashMap<>();
+        changes.put("lines", new AuditChange(null, changed));
+        changes.put("amount", new AuditChange(credit.amount(), amount));
+        audit.append(AuditEvent.manual(businessId, access.membershipId(), "credit-note.reprice",
+                CreditKind.CREDIT_NOTE.resource, id, changes));
+        return view(businessId, CreditKind.CREDIT_NOTE, repository.findCredit(CreditTable.CREDIT_NOTE, businessId, id)
+                .orElseThrow());
     }
 
     // --- read -------------------------------------------------------------------------------------
@@ -259,7 +370,7 @@ public class CreditService {
     @Transactional(readOnly = true)
     public CreditView get(BusinessAccess access, CreditKind kind, UUID id) {
         access.require(Permission.INVOICE_READ);
-        return view(kind, repository.findCredit(kind.table, access.businessId(), id)
+        return view(access.businessId(), kind, repository.findCredit(kind.table, access.businessId(), id)
                 .orElseThrow(() -> notFound(kind)));
     }
 
@@ -277,16 +388,34 @@ public class CreditService {
         boolean more = rows.size() > size;
         List<CreditRow> page = more ? rows.subList(0, size) : rows;
         String next = more ? InvoiceService.encode(page.getLast().createdAt(), page.getLast().id()) : null;
-        return new CursorPage<>(page.stream().map(row -> view(kind, row)).toList(), next);
+        Map<UUID, List<CreditLineRow>> lines = kind == CreditKind.CREDIT_NOTE
+                ? repository.findCreditLines(access.businessId(), page.stream().map(CreditRow::id).toList())
+                : Map.of();
+        return new CursorPage<>(page.stream()
+                .map(row -> view(kind, row, lines.getOrDefault(row.id(), List.of())))
+                .toList(), next);
     }
 
     // --- helpers ----------------------------------------------------------------------------------
 
-    private static CreditView view(CreditKind kind, CreditRow row) {
+    private CreditView view(UUID businessId, CreditKind kind, CreditRow row) {
+        return view(kind, row, kind == CreditKind.CREDIT_NOTE
+                ? repository.findCreditLines(businessId, List.of(row.id())).getOrDefault(row.id(), List.of())
+                : List.of());
+    }
+
+    private static CreditView view(CreditKind kind, CreditRow row, List<CreditLineRow> lines) {
         return new CreditView(row.id(), kind, row.number(), new CustomerView(row.customerId(), row.customerName()),
                 row.invoiceId(), row.invoiceNumber(), row.returnId(), row.type(), row.amount(), row.date(), row.note(),
-                row.status(), row.createdByMembershipId(), row.createdAt(), row.decidedByMembershipId(),
-                row.decidedAt(), row.decisionNote(), row.version());
+                row.status(), row.source(), lines.stream()
+                        .map(line -> new CreditLineView(line.lineNo(), line.id(), line.invoiceLineId(),
+                                line.returnLineId(), line.productId(), line.sku(), line.productName(),
+                                ProductRules.plain(line.quantity()), line.unit(), ProductRules.plain(line.baseQuantity()),
+                                line.unitPrice(), line.priceUnit(), line.discountPercent(), line.taxRate(),
+                                line.amount(), line.discountAmount(), line.taxAmount(), line.total()))
+                        .toList(),
+                row.createdByMembershipId(), row.createdAt(), row.decidedByMembershipId(), row.decidedAt(),
+                row.decisionNote(), row.version());
     }
 
     /** The invoice, locked; of {@code customerId} when given. */

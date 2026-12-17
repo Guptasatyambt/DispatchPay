@@ -176,9 +176,11 @@ class ReceivableIT extends IntegrationTest {
         assertThat(suggestion.get("discountAmount").asLong()).isEqualTo(1000);
         assertThat(suggestion.get("taxAmount").asLong()).isEqualTo(1620);
 
-        UUID invoice = id(iam.read(link(dispatch, "{\"invoice\":{\"number\":\"INV-7\",\"invoiceDate\":\"2026-11-30\","
-                + "\"goodsAmount\":10000,\"discountAmount\":1000,\"charges\":[{\"type\":\"TAX\",\"amount\":1620}]}}")
-                .andExpect(status().isOk())));
+        // Confirming invoiced it at the order's prices; it cannot be linked to another invoice.
+        UUID invoice = UUID.fromString(get("/v1/invoices?dispatchId=" + dispatch).at("/items/0/id").asString());
+        assertThat(get("/v1/invoices/" + invoice).get("totalAmount").asLong()).isEqualTo(10620);
+        link(dispatch, "{\"invoice\":{\"number\":\"INV-7\",\"invoiceDate\":\"2026-11-30\",\"goodsAmount\":10000}}")
+                .andExpect(status().isConflict());
         postAs(owner, "/v1/dispatches/" + dispatch + "/reverse", "{\"reason\":\"WRONG_QUANTITY\",\"lines\":["
                 + "{\"dispatchLineId\":\"" + get("/v1/dispatches/" + dispatch).at("/lines/0/id").asString()
                 + "\",\"quantity\":2}]}").andExpect(status().isOk());
@@ -365,12 +367,16 @@ class ReceivableIT extends IntegrationTest {
 
     // --- helpers ----------------------------------------------------------------------------------
 
-    /** A confirmed direct dispatch of soap to the customer. */
+    /**
+     * A confirmed direct dispatch of soap to the customer, without the invoice confirming issues (as
+     * if confirmed before dispatches were invoiced automatically), to link by hand.
+     */
     private UUID confirmedDirectDispatch(UUID customer, String quantity) throws Exception {
         UUID dispatch = id(iam.read(postAs(owner, "/v1/dispatches", "{\"customerId\":\"" + customer
                 + "\",\"godownId\":\"" + main + "\",\"lines\":[{\"productId\":\"" + soap + "\",\"quantity\":"
                 + quantity + "}]}").andExpect(status().isCreated())));
         postAs(owner, "/v1/dispatches/" + dispatch + "/confirm", "{\"version\":0}").andExpect(status().isOk());
+        removeIssuedInvoice(dispatch);
         return dispatch;
     }
 

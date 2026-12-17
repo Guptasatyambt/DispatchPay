@@ -882,6 +882,25 @@ public class OrderService {
         return new DispatchValue(goods, discount, tax);
     }
 
+    /**
+     * The committed price terms of an order line.
+     *
+     * @param unitPrice paise per {@code unitFactor} base units; {@code null} only on a draft
+     */
+    public record LinePrice(Long unitPrice, BigDecimal unitFactor, BigDecimal discountPercent, BigDecimal taxRate) {
+    }
+
+    /** The price terms of each line of the order, by order line id, to invoice its dispatches. */
+    @Transactional(readOnly = true)
+    public Map<UUID, LinePrice> linePrices(UUID businessId, UUID orderId) {
+        Map<UUID, LinePrice> prices = new HashMap<>();
+        for (LineRow line : orders.findLines(businessId, List.of(orderId)).getOrDefault(orderId, List.of())) {
+            prices.put(line.id(), new LinePrice(line.unitPrice(), line.unitFactor(), line.discountPercent(),
+                    line.taxRate()));
+        }
+        return prices;
+    }
+
     // --- revisions and views ----------------------------------------------------------------------
 
     /** Stores the order as it now is as committed revision {@code revision}, and returns it. */

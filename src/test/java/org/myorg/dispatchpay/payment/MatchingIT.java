@@ -206,6 +206,7 @@ class MatchingIT extends IntegrationTest {
                 + "\",\"godownId\":\"" + main + "\",\"lines\":[{\"productId\":\"" + soap + "\",\"quantity\":1}]}")
                 .andExpect(status().isCreated())));
         postAs(owner, "/v1/dispatches/" + dispatch + "/confirm", "{\"version\":0}").andExpect(status().isOk());
+        removeIssuedInvoice(dispatch);
         return id(iam.read(postAs(owner, "/v1/dispatches/" + dispatch + "/invoice-link", "{\"invoice\":{\"number\":\""
                 + number + "\",\"invoiceDate\":\"" + date + "\",\"goodsAmount\":" + amount + "}}")
                 .andExpect(status().isOk())));

@@ -74,7 +74,7 @@ import org.springframework.transaction.annotation.Transactional;
  * remaining; and posts the stock movements, the order's fulfilment, audit and an outbox event in
  * one transaction. A confirmed dispatch is never edited: it is reversed, line by line and within
  * the owner's reversal window, which brings the stock back and reopens its order. Every change is
- * audited in its transaction.
+ * audited in its transaction. Confirming also invoices the dispatch ({@link DispatchBilling}).
  */
 @Service
 public class DispatchService {
@@ -242,11 +242,13 @@ public class DispatchService {
     private final AuditWriter audit;
     private final AuditHistoryService auditHistory;
     private final OutboxWriter outbox;
+    private final DispatchBilling billing;
     private final Clock clock;
 
     public DispatchService(DispatchRepository dispatches, DispatchDrafts drafts, OrderService orders,
             StockService stock, ProductService products, CustomerService customers, GodownService godowns,
-            AuditWriter audit, AuditHistoryService auditHistory, OutboxWriter outbox, Clock clock) {
+            AuditWriter audit, AuditHistoryService auditHistory, OutboxWriter outbox, DispatchBilling billing,
+            Clock clock) {
         this.dispatches = dispatches;
         this.drafts = drafts;
         this.orders = orders;
@@ -257,6 +259,7 @@ public class DispatchService {
         this.audit = audit;
         this.auditHistory = auditHistory;
         this.outbox = outbox;
+        this.billing = billing;
         this.clock = clock;
     }
 
@@ -512,6 +515,12 @@ public class DispatchService {
         event.put("dispatchDate", dispatchDate);
         event.put("lines", eventLines);
         outbox.append(RESOURCE, id.toString(), "dispatch.confirmed", event, businessId, attribution(access));
+        billing.dispatchConfirmed(access, new DispatchBilling.ConfirmedDispatch(id, number, row.customerId(),
+                row.orderId(), dispatchDate, lines.stream()
+                        .map(line -> new DispatchBilling.ConfirmedLine(line.id(), line.productId(), line.orderLineId(),
+                                ProductRules.plain(line.quantity()), line.unit(), ProductRules.plain(line.unitFactor()),
+                                ProductRules.plain(line.baseQuantity())))
+                        .toList()));
         return describe(access, id);
     }
 

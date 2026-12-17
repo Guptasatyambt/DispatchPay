@@ -9,23 +9,23 @@ import java.math.RoundingMode;
  * discounted amount. Amounts are computed from base quantities, so a partially cancelled line is
  * priced exactly like an order for the quantity that is left.
  */
-final class OrderMoney {
+public final class OrderMoney {
 
     /** Largest amount of a line, or of an order: ₹10 trillion. */
-    static final long AMOUNT_MAX = 1_000_000_000_000_000L;
+    public static final long AMOUNT_MAX = 1_000_000_000_000_000L;
 
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final BigDecimal MAX = BigDecimal.valueOf(AMOUNT_MAX);
 
     /** @param total {@code amount - discount + tax} */
-    record LineAmounts(long amount, long discount, long tax, long total) {
+    public record LineAmounts(long amount, long discount, long tax, long total) {
     }
 
     private OrderMoney() {
     }
 
     /** The price of one {@code factor}-sized unit when one base unit costs {@code basePrice}. */
-    static long unitPrice(long basePrice, BigDecimal factor) {
+    public static long unitPrice(long basePrice, BigDecimal factor) {
         return paise(BigDecimal.valueOf(basePrice).multiply(factor));
     }
 
@@ -34,7 +34,7 @@ final class OrderMoney {
      *
      * @throws ArithmeticException when an amount exceeds {@link #AMOUNT_MAX}
      */
-    static LineAmounts line(long unitPrice, BigDecimal baseQuantity, BigDecimal factor, BigDecimal discountPercent,
+    public static LineAmounts line(long unitPrice, BigDecimal baseQuantity, BigDecimal factor, BigDecimal discountPercent,
             BigDecimal taxRate) {
         BigDecimal gross = BigDecimal.valueOf(unitPrice).multiply(baseQuantity)
                 .divide(factor, 0, RoundingMode.HALF_UP);
