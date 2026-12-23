@@ -14,6 +14,13 @@ dispatchpay:
   # Tests send SMS through CapturingSmsProvider; no real provider bean is loaded.
   sms:
     delivery: test
+  # Requests without X-App-Build (every other test) are never gated.
+  app-version:
+    platforms:
+      android:
+        min-supported-build: 10
+        latest-build: 15
+        store-url: https://play.google.com/store/apps/details?id=app.dispatchpay.test
   invitation:
     link-base-url: https://dispatchpay.test/invite
     token-secret: test-only-invitation-secret-0123456789abcdef
