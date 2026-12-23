@@ -2,6 +2,8 @@ package org.myorg.dispatchpay.iam.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.myorg.dispatchpay.platform.app.AppBuildFilter;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -10,11 +12,31 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 
 /**
- * Stateless bearer-token API. Everything requires authentication except the sign-in endpoints
- * health probes and API docs; finer-grained, tenant-aware authorization happens in the application layer.
+ * Stateless bearer-token API. Everything requires authentication except the sign-in endpoints,
+ * the app version policy, health probes and API docs; finer-grained, tenant-aware authorization
+ * happens in the application layer.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
+
+    /**
+     * The app version policy is read before sign-in, often with a stale token still attached; this
+     * chain has no bearer-token filter, so such a token can never turn it into a 401.
+     */
+    @Bean
+    @Order(1)
+    SecurityFilterChain appConfigFilterChain(HttpSecurity http) throws Exception {
+        http
+                .securityMatcher(AppBuildFilter.CONFIG_PATH)
+                .csrf(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
+        return http.build();
+    }
 
     @Bean
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, ProblemSecurityHandlers problemHandlers)

@@ -45,6 +45,7 @@ class OpenApiDocsIT extends IntegrationTest {
     @ParameterizedTest
     @CsvSource({
             "all,             /v1/invoices",
+            "m00-platform,    /v1/app/config",
             "m01-iam,         /v1/auth/otp/request",
             "m02-audit,       /v1/audit-events",
             "m03-masters,     /v1/products",
@@ -167,6 +168,18 @@ class OpenApiDocsIT extends IntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.ConversionRequest.properties.factor.format").value("decimal"))
                 .andExpect(jsonPath("$.components.schemas.ReplaceConversionsRequest.properties.version.type")
                         .value("integer"));
+    }
+
+    @Test
+    void appUpdateGateIsDocumented() throws Exception {
+        mockMvc.perform(get("/v3/api-docs/all"))
+                .andExpect(jsonPath("$.paths['/v1/app/config'].get.security").isEmpty())
+                .andExpect(jsonPath("$.paths['/v1/app/config'].get.responses['426']").doesNotExist())
+                .andExpect(jsonPath("$.paths['/v1/godowns'].get.responses['426'].$ref")
+                        .value("#/components/responses/AppUpdateRequired"))
+                .andExpect(jsonPath("$.components.responses.AppUpdateRequired").exists())
+                .andExpect(jsonPath("$.components.schemas.Problem.properties.minSupportedBuild").exists())
+                .andExpect(jsonPath("$.components.schemas.AppConfig.properties.storeUrl").exists());
     }
 
     @ParameterizedTest

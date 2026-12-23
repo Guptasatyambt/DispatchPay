@@ -27,6 +27,7 @@ import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import io.swagger.v3.oas.models.tags.Tag;
 import org.myorg.dispatchpay.iam.access.BusinessAccess;
+import org.myorg.dispatchpay.platform.app.AppBuildFilter;
 import org.myorg.dispatchpay.platform.pagination.PageQuery;
 import org.myorg.dispatchpay.platform.web.CorrelationId;
 import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
@@ -39,7 +40,7 @@ import org.springframework.web.method.HandlerMethod;
 import tools.jackson.databind.JsonNode;
 
 /**
- * OpenAPI description of the HTTP API, one group per module (M01–M13) plus {@code all}; M00's
+ * OpenAPI description of the HTTP API, one group per module (M00–M13) plus {@code all}; M00's
  * cross-cutting conventions are in the API description and shared components. Served at
  * {@code /v3/api-docs[/{group}]} and {@code /swagger-ui.html} only where
  * {@code springdoc.api-docs.enabled} is true.
@@ -50,14 +51,18 @@ class OpenApiConfig {
     private static final String BEARER = "bearer";
     private static final String PROBLEM = "Problem";
     private static final String PROBLEM_JSON = "application/problem+json";
+    private static final String APP_UPDATE_REQUIRED = "AppUpdateRequired";
 
-    /** Endpoints open to anonymous callers; keep in step with {@code SecurityConfig}. */
-    private static final Set<String> PUBLIC_PATHS = Set.of(
-            "/v1/auth/otp/request", "/v1/auth/otp/verify", "/v1/auth/token/refresh");
+    /** Operations open to anonymous callers ({@code METHOD path}); keep in step with {@code SecurityConfig}. */
+    private static final Set<String> PUBLIC_OPERATIONS = Set.of(
+            "POST /v1/auth/otp/request", "POST /v1/auth/otp/verify", "POST /v1/auth/token/refresh",
+            "GET " + AppBuildFilter.CONFIG_PATH);
 
     private record ApiModule(String group, String title, String description) {
     }
 
+    private static final ApiModule M00 = new ApiModule("m00-platform", "M00 Platform",
+            "App version policy: the minimum supported and latest app builds, readable before sign-in.");
     private static final ApiModule M01 = new ApiModule("m01-iam", "M01 Identity & access",
             "Email OTP sign-up and sign-in, profile mobile, sessions, businesses, current access, invitations and workers.");
     private static final ApiModule M02 = new ApiModule("m02-audit", "M02 Audit",
@@ -90,15 +95,15 @@ class OpenApiConfig {
             "Queued offline commands, the ordered change feed and paged snapshots of what a device may cache.");
 
     private static final ApiModule M13 = new ApiModule("m13-reports", "M13 Reports, exports & reminders",
-            "Receivables reports as of a date, their CSV exports, SMS payment reminder rules, consent and quiet hours,"
-                    + " and notifications (in-app messages and SMS delivery status).");
+            "Receivables reports as of a date, home/sales/payments dashboards, their CSV exports, SMS payment reminder"
+                    + " rules, consent and quiet hours, and notifications (in-app messages and SMS delivery status).");
 
-    private static final List<ApiModule> MODULES = List.of(M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11,
+    private static final List<ApiModule> MODULES = List.of(M00, M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11,
             M12, M13);
 
     /** Top-level package under {@code org.myorg.dispatchpay} → module. */
     private static final Map<String, ApiModule> MODULE_BY_PACKAGE = Map.ofEntries(
-            Map.entry("iam", M01), Map.entry("audit", M02), Map.entry("godown", M03), Map.entry("catalog", M03),
+            Map.entry("platform", M00), Map.entry("iam", M01), Map.entry("audit", M02), Map.entry("godown", M03), Map.entry("catalog", M03),
             Map.entry("customer", M03), Map.entry("imports", M04), Map.entry("stock", M05),
             Map.entry("order", M06), Map.entry("dispatch", M07), Map.entry("receivable", M08),
             Map.entry("payment", M09), Map.entry("voice", M11), Map.entry("sync", M12), Map.entry("report", M13),
@@ -145,13 +150,25 @@ class OpenApiConfig {
                                 .bearerFormat("JWT")
                                 .description("Access token from POST /v1/auth/otp/verify "
                                         + "or /v1/auth/token/refresh"))
-                        .addSchemas(PROBLEM, problemSchema()));
+                        .addSchemas(PROBLEM, problemSchema())
+                        .addResponses(APP_UPDATE_REQUIRED, new ApiResponse()
+                                .description("This app build is below the minimum supported build "
+                                        + "(code APP_UPDATE_REQUIRED); minSupportedBuild, latestBuild and "
+                                        + "storeUrl say what to install")
+                                .content(new Content().addMediaType(PROBLEM_JSON,
+                                        new MediaType().schema(new Schema<>()
+                                                .$ref("#/components/schemas/" + PROBLEM))))));
     }
 
     @Bean
     GroupedOpenApi allApis() {
-        return GroupedOpenApi.builder().group("all").displayName("All modules (M01–M11)")
+        return GroupedOpenApi.builder().group("all").displayName("All modules (M00–M13)")
                 .pathsToMatch("/v1/**").build();
+    }
+
+    @Bean
+    GroupedOpenApi m00Apis() {
+        return group(M00);
     }
 
     @Bean
@@ -255,7 +272,10 @@ class OpenApiConfig {
         };
     }
 
-    /** Marks the sign-in endpoints as anonymous and adds the shared problem response to every operation. */
+    /**
+     * Marks the public endpoints as anonymous, adds the shared problem response to every operation and
+     * the {@code 426} response to every operation the app build is checked on.
+     */
     @Bean
     GlobalOpenApiCustomizer problemAndSecurityCustomizer() {
         return openApi -> {
@@ -263,8 +283,12 @@ class OpenApiConfig {
                 return;
             }
             openApi.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, operation) -> {
-                if (PUBLIC_PATHS.contains(path) && method == PathItem.HttpMethod.POST) {
+                if (PUBLIC_OPERATIONS.contains(method + " " + path)) {
                     operation.setSecurity(List.of());
+                }
+                if (!path.equals(AppBuildFilter.CONFIG_PATH) && operation.getResponses() != null) {
+                    operation.getResponses().addApiResponse("426", new ApiResponse()
+                            .$ref("#/components/responses/" + APP_UPDATE_REQUIRED));
                 }
                 addProblemResponse(operation);
             }));
@@ -331,17 +355,24 @@ class OpenApiConfig {
                 .addProperty("correlationId", new StringSchema().description("Echo of " + CorrelationId.HEADER))
                 .addProperty("timestamp", new StringSchema().format("date-time"))
                 .addProperty("errors", new ArraySchema().items(fieldError)
-                        .description("Per-field validation failures (422 VALIDATION_FAILED only)"));
+                        .description("Per-field validation failures (422 VALIDATION_FAILED only)"))
+                .addProperty("minSupportedBuild", new IntegerSchema()
+                        .description("Oldest app build still served (426 APP_UPDATE_REQUIRED only)"))
+                .addProperty("latestBuild", new IntegerSchema()
+                        .description("Newest published app build (426 APP_UPDATE_REQUIRED only)"))
+                .addProperty("storeUrl", new StringSchema().format("uri").nullable(true)
+                        .description("Where to update the app, if configured (426 APP_UPDATE_REQUIRED only)"));
     }
 
     private static final String CONVENTIONS = """
-            Backend API of DispatchPay, modules M00–M08. Pick a module in the definition selector \
+            Backend API of DispatchPay, modules M00–M13. Pick a module in the definition selector \
             above, or **All modules**.
 
             ## Conventions (M00)
 
             - **Authentication**: `Authorization: Bearer <access token>` on every endpoint except \
-            `POST /v1/auth/otp/request`, `/v1/auth/otp/verify` and `/v1/auth/token/refresh`. \
+            `POST /v1/auth/otp/request`, `/v1/auth/otp/verify`, `/v1/auth/token/refresh` and \
+            `GET /v1/app/config`. \
             Sign-up and sign-in are the same flow: a code sent to the email. Access \
             tokens last 15 minutes; refresh with the refresh token. Revoked sessions get `401` immediately.
             - **Profile**: a mobile is required (not verified) before any business use. Until it is added \
@@ -356,7 +387,8 @@ class OpenApiConfig {
             - **Errors**: `application/problem+json` (RFC 9457) with `code`, `correlationId`, `timestamp` \
             and, for validation, `errors[]`. `401` unauthenticated, `403` access denied, `404` not found \
             (also for other tenants' resources), `409` conflicts and stale `version`, `410` gone, \
-            `422` validation, `429` rate limited (with `Retry-After`).
+            `422` validation, `426` app update required, `429` rate limited (with `Retry-After`).
+            - **App version**: the app sends `X-App-Build` (its build number, the `+N` of its version)             and `X-App-Platform` (`android`) on every request. A build below the platform's minimum             gets `426 APP_UPDATE_REQUIRED` before any authentication or business check, with             `minSupportedBuild`, `latestBuild` and `storeUrl` in the body. Requests without the header             are served; an unknown platform is treated as `android`. `GET /v1/app/config` is public             and never answers `426`.
             - **Correlation**: send `X-Correlation-Id` (8–64 chars of `[A-Za-z0-9._-]`) or one is \
             generated; it is echoed on every response and error body.
             - **Pagination**: offset lists take `page` (zero-based) and `size` (default 20, max 100); \
