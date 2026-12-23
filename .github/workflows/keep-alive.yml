@@ -1,0 +1,30 @@
+# Pings the deployed API every 10 minutes so the Render instance does not spin down when idle.
+# Override the target with the repository variable HEALTH_URL (Settings → Secrets and variables → Actions → Variables).
+name: Keep API alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HEALTH_URL: ${{ vars.HEALTH_URL || 'https://dispatchpay.onrender.com/actuator/health/liveness' }}
+    steps:
+      - name: Ping health endpoint
+        run: |
+          # A cold start on Render can take about a minute, so allow a long timeout and a few retries.
+          curl --fail --silent --show-error \
+            --max-time 90 \
+            --retry 3 --retry-delay 15 --retry-all-errors \
+            --write-out '\nHTTP %{http_code} in %{time_total}s\n' \
+            "$HEALTH_URL"
