@@ -1,0 +1,16 @@
+
+name: Schedule Test
+
+on:
+  schedule:
+    - cron: "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm schedule
+        run: |
+          echo "Event: ${{ github.event_name }}"
+          echo "Time: $(date -u)"
